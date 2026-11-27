@@ -88,9 +88,24 @@ flowchart TD
 
 ## 🖥️ Pre-Built Kibana Dashboards & Live Visuals
 
-The repository includes turnkey, self-contained Kibana 8.17 dashboard exports in `docker/core-siem/dashboards/` alongside an autonomous FastMCP threat triage workflow:
+The repository includes an interactive **EVE Photon Dynamic Security Panes MCP App** (`ui://jarvis/pane.html`), an active **Hybrid Deterministic + Agentic SOAR Command Center**, and turnkey Kibana 8.17 dashboard exports in `docker/core-siem/dashboards/`:
 
-### 1. Autonomous SecOps Threat Triage (`triage_threat_actors`)
+### 1. EVE Photon Dynamic Security Panes & Cyberpunk Raindrop Pond (`open_jarvis_pane`)
+![Jarvis Dynamic Security Panes & Cyberpunk Raindrop Pond](docs/images/jarvis-dynamic-panes-raindrop.png)
+- **Unbundles 5 Security Consoles Into 1 Morphing Antigravity Sidecar**: Replaces static SIEM overviews, SOAR approval queues, EDR triage workbenches, Detection-as-Code IDEs, and Pipeline/LLM health monitors with 5 context-aware Lenses (`07:00 Morning Brief`, `Tactical Hunt`, `Rule Studio`, `Hull Posture`, and `The Raindrop Pond`) plus a non-negotiable **Pinned Top Telemetry HUD**.
+- **The Raindrop Pond (Hybrid Pinned Golden + 7-Day Rolling Baseline)**: Monitors 4 holographic drops—**Log Stream** (with `22:00–07:00` Workstation Night-Mode Guard), **Ollama GPU** (8GB GTX 1070 pre-emptive VRAM model swapping & `125.7 tok/s` golden baseline), **Proxmox/ZFS** (`10.25 TB` free across `68` shards), and **Patch/KEV Drift** (PEP 440 / NVD `cpeMatch` semantic version filtering).
+- **24/7 Proxmox Autonomy (`jarvis-pulse`)**: Continues running on `10.0.0.20` while workstations sleep, executing 60s self-healing loops, 15m perimeter SOAR sweeps, and compiling the **07:00 AM Morning Brief** at 06:45 AM. See the full **[Dynamic Panes, Raindrop Baseline & Active SOAR Architecture Guide](docs/dynamic-panes-and-soar-architecture.md)**.
+
+---
+
+### 2. Hybrid Deterministic + Agentic Active SOAR Command Center (`soar-active-response.ndjson`)
+![Hybrid Deterministic + Agentic SOAR Command Center](docs/images/dashboard-soar-active-response.png)
+- **Immutable Zero-Lockout Guardrails (`NEVER_BLOCK_ALLOWLIST` & `PROTECTED_INFRA_VMIDS`)**: Deterministic protection preventing any AI agent or automated playbook from blocking internal RFC 1918 LAN hosts (`.1`, `.10`, `.15`, `.20`), root DNS resolvers (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`), or isolating the Core SIEM orchestrator (`VM 100`).
+- **Tier-1 Autonomous WAN Blocking & Tier-2 Proxmox Hypervisor Gates**: Automatically blocks external threat actors scoring $\ge 75/100$ or matching `abuse.ch Feodo Tracker` Botnet C2 feeds (e.g., QakBot `50.16.16.211`, Score `97/100`) in the UniFi Dream Router `Jarvis_SOAR_Blocklist` with 24h TTL expiry, while staging Proxmox ZFS forensic snapshots and two-phase virtual NIC isolation (`link_down=1`) behind human approval (`soar_approve_action` / `soar_rollback_action`).
+
+---
+
+### 3. Autonomous SecOps Threat Triage (`triage_threat_actors`)
 ![Autonomous AI SecOps Triage Workflow](docs/images/autonomous-ai-triage-demo.png)
 - **RFC 1918 LAN False-Positive Exclusion**: Automatically filters internal workstation and gateway traffic before scoring external WAN threat actors.
 - **Multi-Source Behavioral Risk Scoring (0–100)**: Combines AbuseIPDB v2, VirusTotal v3, and local SIEM heuristics (drop volume, horizontal port scan breadth across 142+ ports, critical service targeting on SSH/SMB/RDP/Telnet).
@@ -98,7 +113,7 @@ The repository includes turnkey, self-contained Kibana 8.17 dashboard exports in
 
 ---
 
-### 2. Detection-as-Code & 30-Day Live Retro-Hunt Pipeline (`curate_detection_rules.py`)
+### 4. Detection-as-Code & 30-Day Live Retro-Hunt Pipeline (`curate_detection_rules.py`)
 ![Elastic Detection Rules Curation & Live Retro-Hunt Pipeline](docs/images/detection-rules-pipeline.png)
 - **Stage 1 — Schema & Field Capability Matrix**: Evaluates **720 upstream `elastic/detection-rules`** against live Elasticsearch `_field_caps` and active `event.code` / `winlog.channel` mappings, isolating **393 Tier 1 Ready Candidates** ($\ge$75% field match + active Event IDs).
 - **Stage 2 — 30-Day Live Dry-Run & Telemetry Liveness Proof**: Executes 12-way parallel EQL (`/_eql/search`) and KQL/Lucene dry-run queries over 30 days while verifying positive baseline event volume. Caught **3 real historical matches** (including developer `code-tunnel.exe` management, `taskkill.exe` process termination bursts, and `USBSTOR` registry peripheral tracking) while proving **378 silent candidates** are backed by live telemetry.
@@ -106,7 +121,7 @@ The repository includes turnkey, self-contained Kibana 8.17 dashboard exports in
 
 ---
 
-### 3. UniFi Firewall Traffic & Threat Map (`unifi-threat-map.ndjson`)
+### 5. UniFi Firewall Traffic & Threat Map (`unifi-threat-map.ndjson`)
 ![UniFi Firewall Traffic & Threat Map Dashboard](docs/images/dashboard-unifi-threat-map.png)
 - **Total Inbound Events & Filtered WAN Drops KPI**: Real-time visibility across **3.37M+ firewall events** and isolated external WAN drops.
 - **Drop Velocity & Threat Surges**: 15-minute bucketed XY line chart identifying port scan spikes and volumetric attacks (e.g., `198.51.100.22` / `AS43942`).
@@ -115,7 +130,7 @@ The repository includes turnkey, self-contained Kibana 8.17 dashboard exports in
 
 ---
 
-### 4. Sysmon Endpoint Process Tree & Threat Activity (`sysmon-endpoint.ndjson`)
+### 6. Sysmon Endpoint Process Tree & Threat Activity (`sysmon-endpoint.ndjson`)
 ![Sysmon Endpoint Process Tree & Threat Activity Dashboard](docs/images/dashboard-sysmon-endpoint.png)
 - **Endpoint Event ID Matrix**: Filterable visualizations for Sysmon Event IDs `1` (Process Create), `3` (Network Connect), `11` (FileCreate), `13` (Registry Value Set), and `22` (DNSEvent).
 - **Process Lineage & Anomaly Feed**: Chronological process creation tracking execution paths, parent-child relationships, and command-line parameters on monitored Windows 11 endpoints.
@@ -123,7 +138,7 @@ The repository includes turnkey, self-contained Kibana 8.17 dashboard exports in
 
 ---
 
-### 5. AI Observability & Agent Flight Recorder (`ai-observability-flight-recorder.ndjson`)
+### 7. AI Observability & Agent Flight Recorder (`ai-observability-flight-recorder.ndjson`)
 ![AI Observability & Agent Flight Recorder Dashboard](docs/images/dashboard-ai-flight-recorder.png)
 - **Autonomous Audit Feed**: Structured stream (`logs-ai.agent_tasks-default`) tracking every agent interaction, prompt, completion, latency, and token count.
 - **Inference Efficiency Metrics**: Live tracking of tokens-per-second (**111.5 tok/s** peak on `llama3.2:3b`), warm latency (**513 ms**), and model utilization across the GPU node.
@@ -294,7 +309,8 @@ tests/test_threat_intel.py ...........                                   [100%]
 │       ├── scripts/            # Model bootstrap scripts
 │       └── docker-compose.yml  # Ollama with NVIDIA GPU passthrough
 ├── docs/                       # Technical deployment guides & dashboard previews
-│   ├── images/                 # Live Kibana, AI triage & rule curation previews
+│   ├── images/                 # Live Kibana, Dynamic Panes, SOAR, AI triage & rule previews
+│   ├── dynamic-panes-and-soar-architecture.md # EVE Photon Dynamic Panes, Raindrop & SOAR guide
 │   ├── proxmox-gpu-passthrough.md # IOMMU, VFIO, and Docker CUDA configuration
 │   ├── sysmon-deployment.md       # Windows Sysmon & Winlogbeat deployment
 │   └── unifi-syslog-setup.md      # UniFi Dream Router remote syslog guide

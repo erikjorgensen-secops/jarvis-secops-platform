@@ -5,7 +5,7 @@
 [![Proxmox VE](https://img.shields.io/badge/Proxmox_VE-Virtualization-E57000?style=for-the-badge&logo=proxmox&logoColor=white)](https://www.proxmox.com/)
 [![Ollama GPU](https://img.shields.io/badge/Ollama_GPU-Local_Inference-black?style=for-the-badge&logo=nvidia&logoColor=white)](https://ollama.ai/)
 [![Built in Antigravity](https://img.shields.io/badge/Built_in-Google_Antigravity-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://idx.dev/)
-[![Python Tests](https://img.shields.io/badge/Pytest-44_Passed_(100%25)-success?style=for-the-badge&logo=pytest&logoColor=white)](mcp-server/tests)
+[![Python Tests](https://img.shields.io/badge/Pytest-49_Passed_(100%25)-success?style=for-the-badge&logo=pytest&logoColor=white)](mcp-server/tests)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](LICENSE)
 
 An enterprise-grade, hybrid Security Operations (SecOps) platform that unifies perimeter firewall intelligence, endpoint telemetry, virtualization observability, threat intelligence & asset vulnerability management, and agentic AI incident triage into an air-gapped, zero-cloud architecture.
@@ -147,6 +147,14 @@ The **Jarvis FastMCP Server** (`mcp-server/`) exposes 21 enterprise tools to con
 | | `scan_asset_vulnerabilities` | Correlates inventoried assets against CISA KEV and NIST NVD CVE API v2 with local GPU AI remediation advisories. |
 | | `check_identity_exposure` | Scans HudsonRock Cavalier (infostealers), XposedOrNot (breaches), GitHub commits, and Shodan InternetDB WAN footprint. |
 | | `update_intel_disposition` | Updates analyst review disposition (`actioned`, `confirmed`, `false_positive`, etc.) on any threat intel record. |
+| **Active SOAR & Response** | `soar_block_wan_ip` | Blocks an external attacker IP in UniFi `Jarvis_SOAR_Blocklist` + local EDL feed with zero-lockout guardrails and TTL auto-expiration. |
+| | `soar_unblock_wan_ip` | Removes an IP address from the UniFi `Jarvis_SOAR_Blocklist` address group and EDL feed. |
+| | `soar_snapshot_proxmox_vm` | Triggers an immediate online forensic ZFS snapshot of a Proxmox VM (`logs-soar.actions-default`). |
+| | `soar_propose_vm_isolation` | Stages a two-phase Proxmox VM virtual NIC disconnection (`link_down=1`) with pre-isolation forensic snapshot and human approval gate. |
+| | `soar_approve_action` | Approves and executes a staged `pending_approval` SOAR action by `action_id`. |
+| | `soar_rollback_action` | Reverses an executed SOAR action (reconnects a Proxmox VM's virtual NIC or unblocks a WAN IP). |
+| | `soar_list_actions` | Queries the SOAR Flight Recorder ledger (`logs-soar.actions-default`) for active blocks, pending approvals, and rollbacks. |
+| | `soar_run_autonomous_sweep` | Evaluates top WAN attackers & C2 indicators, auto-blocks high-risk IPs (`score >= 75`), and synthesizes a local GPU AI SOAR brief. |
 | **Detection Engineering** | `scan_detection_rules` | Evaluates upstream `elastic/detection-rules` `.toml` definitions against live Elasticsearch `_field_caps` and stages compatible candidates. |
 | | `analyze_candidate_rules` | Executes 30-day live EQL/KQL retro-hunts with telemetry liveness verification and optional local LLM false-positive review. |
 | | `stage_and_deploy_detection_rule` | Rewrites rule index patterns, injects homelab exceptions, saves tuned JSON to `detection-rules/tuned/`, and deploys to Kibana's Detection Engine. |

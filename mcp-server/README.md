@@ -4,7 +4,7 @@ An asynchronous FastMCP server that connects AI assistants and multi-agent orche
 
 ---
 
-## 🛠️ Available MCP Tools (26 Tools)
+## 🛠️ Available MCP Tools (34 Tools)
 
 ### 🛡️ Elastic SIEM, Threat Intelligence & Network Telemetry
 | Tool Name | Parameters | Description |
@@ -20,6 +20,18 @@ An asynchronous FastMCP server that connects AI assistants and multi-agent orche
 | `scan_asset_vulnerabilities` | `query_nvd`, `generate_ai_advisory`, `max_per_asset` | Correlates inventoried assets against CISA Known Exploited Vulnerabilities (KEV) and NIST NVD CVE API v2, indexing prioritized CVEs and local GPU AI remediation guidance into `logs-threat_intel.vulnerabilities-default`. |
 | `check_identity_exposure` | `names`, `emails`, `usernames`, `check_wan_footprint` | Scans free OSINT, infostealer logs (HudsonRock Cavalier), breach databases (XposedOrNot), GitHub public commits, and Shodan InternetDB WAN footprint into `logs-threat_intel.identity-default`. |
 | `update_intel_disposition` | `item_id`, `disposition`, `index_name`, `owner`, `note`, `case_url` | Persists analyst review disposition (`unreviewed`, `actioned`, `confirmed`, `false_positive`, `expired`, `revoked`) on an indicator, CVE, or identity alert. |
+
+### ⚡ Hybrid Deterministic + Agentic Active SOAR (`logs-soar.actions-default`)
+| Tool Name | Parameters | Description |
+| :--- | :--- | :--- |
+| `soar_block_wan_ip` | `ip`, `reason`, `severity`, `risk_score`, `ttl_hours`, `require_approval` | Blocks an external attacker IP in UniFi `Jarvis_SOAR_Blocklist` + local EDL feed with zero-lockout guardrails and TTL auto-expiration. |
+| `soar_unblock_wan_ip` | `ip`, `reason` | Removes an IP address from the UniFi `Jarvis_SOAR_Blocklist` address group and EDL feed. |
+| `soar_snapshot_proxmox_vm` | `vmid`, `node`, `reason`, `include_ram` | Triggers an immediate online forensic ZFS snapshot of a Proxmox VM (`logs-soar.actions-default`). |
+| `soar_propose_vm_isolation` | `vmid`, `node`, `net_iface`, `reason`, `severity`, `take_forensic_snapshot` | Stages a two-phase Proxmox VM virtual NIC disconnection (`link_down=1`) with pre-isolation forensic snapshot and human approval gate. |
+| `soar_approve_action` | `action_id`, `approver`, `note` | Approves and executes a staged `pending_approval` SOAR action by `action_id`. |
+| `soar_rollback_action` | `action_id`, `operator`, `reason` | Reverses an executed SOAR action (reconnects a Proxmox VM's virtual NIC or unblocks a WAN IP). |
+| `soar_list_actions` | `status_filter`, `limit` | Queries the SOAR Flight Recorder ledger (`logs-soar.actions-default`) for active blocks, pending approvals, and rollbacks. |
+| `soar_run_autonomous_sweep` | `hours_back`, `top_n`, `min_auto_block_score`, `ttl_hours`, `generate_ai_summary` | Evaluates top WAN attackers & C2 indicators, auto-blocks high-risk IPs (`score >= 75`), and synthesizes a local GPU AI SOAR brief. |
 
 ### 🎯 Detection Engineering & Rule Curation (`elastic/detection-rules`)
 | Tool Name | Parameters | Description |

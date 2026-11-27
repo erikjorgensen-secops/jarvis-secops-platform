@@ -20,6 +20,7 @@ from src.asset_inventory import AssetInventoryManager
 from src.threat_feeds import ThreatFeedPipeline
 from src.vuln_scanner import AssetVulnerabilityScanner
 from src.identity_osint import IdentityExposureMonitor
+from src.soar_engine import SOAREngine
 
 # Initialize FastMCP Server
 mcp = FastMCP("jarvis-elastic-siem")
@@ -41,6 +42,12 @@ vuln_scanner = AssetVulnerabilityScanner(
     ai_harness=ai_harness,
 )
 identity_monitor = IdentityExposureMonitor(es_manager=es_manager)
+soar_engine = SOAREngine(
+    es_manager=es_manager,
+    proxmox_manager=proxmox_manager,
+    threat_intel=threat_intel,
+    ai_harness=ai_harness,
+)
 
 
 @mcp.tool(
@@ -886,6 +893,156 @@ async def update_intel_disposition(
         owner=owner,
         note=note,
         case_url=case_url,
+    )
+
+
+@mcp.tool(
+    name="soar_block_wan_ip",
+    description="Active SOAR Playbook 1: Block an external attacker IP on the UniFi Dream Router ('Jarvis_SOAR_Blocklist' Firewall Address Group + local EDL feed) with zero-lockout guardrail validation, configurable TTL auto-expiration, Discord/Slack webhook notification, and SIEM audit logging (logs-soar.actions-default).",
+)
+async def soar_block_wan_ip(
+    ip: Annotated[str, Field(description="External public attacker IPv4/IPv6 address to block")],
+    reason: Annotated[str, Field(description="Security rationale or threat context for the block")] = "High-risk WAN perimeter attack / C2 indicator match",
+    severity: Annotated[str, Field(description="Alert severity: 'CRITICAL', 'HIGH', 'MEDIUM', or 'LOW'")] = "HIGH",
+    risk_score: Annotated[int, Field(description="Risk score (0-100) associated with the indicator")] = 85,
+    ttl_hours: Annotated[int, Field(description="Time-to-live in hours before automatic block expiration")] = 24,
+    require_approval: Annotated[bool, Field(description="If True, stage as 'pending_approval' instead of immediate enforcement")] = False,
+) -> Dict[str, Any]:
+    """Execute or stage a UniFi WAN firewall IP block with safety guardrails."""
+    return await soar_engine.block_wan_ip(
+        ip=ip,
+        reason=reason,
+        severity=severity,
+        risk_score=risk_score,
+        ttl_hours=ttl_hours,
+        require_approval=require_approval,
+    )
+
+
+@mcp.tool(
+    name="soar_unblock_wan_ip",
+    description="Active SOAR Playbook 1 Rollback: Remove an IP address from the UniFi Dream Router 'Jarvis_SOAR_Blocklist' Firewall Address Group and local EDL blocklist feed.",
+)
+async def soar_unblock_wan_ip(
+    ip: Annotated[str, Field(description="IP address to remove from the WAN blocklist")],
+    reason: Annotated[str, Field(description="Reason for unblocking (e.g. 'False positive' or 'TTL expired')")] = "Analyst manual unblock",
+) -> Dict[str, Any]:
+    """Remove an IP from the UniFi SOAR blocklist."""
+    return await soar_engine.unblock_wan_ip(ip=ip, reason=reason)
+
+
+@mcp.tool(
+    name="soar_snapshot_proxmox_vm",
+    description="Active SOAR Playbook 2A: Trigger an immediate online forensic ZFS/storage snapshot of a Proxmox VE virtual machine (optionally capturing live RAM state) and record the audit trail in logs-soar.actions-default.",
+)
+async def soar_snapshot_proxmox_vm(
+    vmid: Annotated[int, Field(description="Target Proxmox VMID (e.g. 100, 101)")],
+    node: Annotated[Optional[str], Field(description="Proxmox cluster node name (auto-detected if omitted)")] = None,
+    reason: Annotated[str, Field(description="Forensic rationale for capturing the VM snapshot")] = "SOAR Forensic Incident Preservation",
+    include_ram: Annotated[bool, Field(description="If True, also snapshot live guest RAM state (vmstate=1)")] = False,
+) -> Dict[str, Any]:
+    """Capture an immediate Proxmox VM forensic snapshot."""
+    return await soar_engine.snapshot_vm_for_forensics(
+        vmid=vmid,
+        node=node,
+        reason=reason,
+        include_ram=include_ram,
+    )
+
+
+@mcp.tool(
+    name="soar_propose_vm_isolation",
+    description="Active SOAR Playbook 2B: Stage a two-phase Proxmox VE virtual NIC isolation ('link_down=1' virtual cable pull) with an optional pre-isolation forensic ZFS snapshot. Always enforces a human-in-the-loop approval gate ('pending_approval') and prevents isolating protected critical SIEM infrastructure (VM 100).",
+)
+async def soar_propose_vm_isolation(
+    vmid: Annotated[int, Field(description="Target Proxmox VMID to isolate")],
+    node: Annotated[Optional[str], Field(description="Proxmox node name (auto-detected if omitted)")] = None,
+    net_iface: Annotated[str, Field(description="Proxmox virtual network interface to disconnect (default: 'net0')")] = "net0",
+    reason: Annotated[str, Field(description="Threat evidence justifying VM network containment")] = "Suspected active endpoint compromise or C2 callback",
+    severity: Annotated[str, Field(description="Incident severity ('CRITICAL' or 'HIGH')")] = "CRITICAL",
+    take_forensic_snapshot: Annotated[bool, Field(description="Capture a forensic ZFS snapshot immediately before staging NIC isolation")] = True,
+) -> Dict[str, Any]:
+    """Propose a Proxmox VM virtual NIC disconnection requiring human approval."""
+    return await soar_engine.propose_vm_network_isolation(
+        vmid=vmid,
+        node=node,
+        net_iface=net_iface,
+        reason=reason,
+        severity=severity,
+        take_forensic_snapshot=take_forensic_snapshot,
+    )
+
+
+@mcp.tool(
+    name="soar_approve_action",
+    description="Human-in-the-Loop SOAR Gate: Approve and execute a staged 'pending_approval' SOAR action (e.g. Proxmox VM virtual NIC disconnection or staged UniFi WAN IP block) by its action_id.",
+)
+async def soar_approve_action(
+    action_id: Annotated[str, Field(description="The SOAR action_id to approve and execute (e.g. 'soar-pve-iso-...' or 'soar-unifi-blk-...')")],
+    approver: Annotated[str, Field(description="Name or handle of the approving analyst")] = "SecOps Admin",
+    note: Annotated[str, Field(description="Approval note or ticket reference")] = "Approved via FastMCP SOAR gate",
+) -> Dict[str, Any]:
+    """Approve and execute a pending SOAR action."""
+    return await soar_engine.approve_soar_action(
+        action_id=action_id,
+        approver=approver,
+        note=note,
+    )
+
+
+@mcp.tool(
+    name="soar_rollback_action",
+    description="SOAR One-Command Rollback: Reverse an executed SOAR action by its action_id (reconnects an isolated Proxmox VM's virtual NIC with 'link_down=0' or removes a blocked IP from UniFi 'Jarvis_SOAR_Blocklist').",
+)
+async def soar_rollback_action(
+    action_id: Annotated[str, Field(description="The executed SOAR action_id to roll back")],
+    operator: Annotated[str, Field(description="Name or handle of the analyst performing the rollback")] = "SecOps Admin",
+    reason: Annotated[str, Field(description="Reason for rolling back the containment action")] = "Incident resolved / containment lifted",
+) -> Dict[str, Any]:
+    """Roll back an executed SOAR containment or blocking action."""
+    return await soar_engine.rollback_soar_action(
+        action_id=action_id,
+        operator=operator,
+        reason=reason,
+    )
+
+
+@mcp.tool(
+    name="soar_list_actions",
+    description="Query the SOAR Flight Recorder ledger in Elasticsearch (logs-soar.actions-default) to inspect executed blocks, pending approvals, guardrail rejections, and rollbacks.",
+)
+async def soar_list_actions(
+    status_filter: Annotated[
+        Optional[str],
+        Field(description="Optional filter by status: 'executed', 'pending_approval', 'rolled_back', or 'blocked_by_guardrail'"),
+    ] = None,
+    limit: Annotated[int, Field(description="Maximum number of SOAR action records to return")] = 25,
+) -> Dict[str, Any]:
+    """List recent SOAR actions and pending approval queue from Elasticsearch."""
+    return await soar_engine.list_soar_actions(
+        status_filter=status_filter,
+        limit=limit,
+    )
+
+
+@mcp.tool(
+    name="soar_run_autonomous_sweep",
+    description="Autonomous Tier-1 SOAR Workflow: Evaluates top external WAN attackers from UniFi firewall drops, automatically enforces UniFi WAN blocks (with TTL) for attackers scoring >= min_auto_block_score, stages medium-risk attackers for human approval, and synthesizes an executive SOAR report via local GPU Llama 3.2.",
+)
+async def soar_run_autonomous_sweep(
+    hours_back: Annotated[int, Field(description="Time window in hours to scan for perimeter attack surges")] = 168,
+    top_n: Annotated[int, Field(description="Number of top external attacker IPs to evaluate")] = 5,
+    min_auto_block_score: Annotated[int, Field(description="Minimum combined risk score (0-100) for autonomous Tier-1 WAN blocking")] = 75,
+    ttl_hours: Annotated[int, Field(description="TTL in hours for automatically enforced WAN blocks")] = 24,
+    generate_ai_summary: Annotated[bool, Field(description="Run local GPU Llama 3.2 to synthesize an executive SOAR report")] = True,
+) -> Dict[str, Any]:
+    """Run the end-to-end autonomous Tier-1 WAN SOAR sweep."""
+    return await soar_engine.run_autonomous_wan_soar_sweep(
+        hours_back=hours_back,
+        top_n=top_n,
+        min_auto_block_score=min_auto_block_score,
+        ttl_hours=ttl_hours,
+        generate_ai_summary=generate_ai_summary,
     )
 
 

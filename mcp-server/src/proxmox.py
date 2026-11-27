@@ -148,3 +148,109 @@ class ProxmoxClientManager:
         """Retrieve status of all storage pools (ZFS, LVM, Directory) on a node."""
         return await self._get(f"/nodes/{node}/storage")
 
+    async def _request(
+        self,
+        method: str,
+        endpoint: str,
+        params: Optional[Dict[str, Any]] = None,
+        data: Optional[Dict[str, Any]] = None,
+    ) -> Any:
+        """Execute an authenticated GET/POST/PUT/DELETE request against Proxmox VE REST API."""
+        method_upper = method.upper()
+        async with httpx.AsyncClient(verify=self.verify_ssl, timeout=15.0) as client:
+            url = f"{self.base_url}/{endpoint.lstrip('/')}"
+
+            # 1. Try API Token Auth if configured
+            formatted_token = self._get_formatted_token_id()
+            if formatted_token and self.token_secret:
+                headers = {
+                    "Accept": "application/json",
+                    "Authorization": f"PVEAPIToken={formatted_token}={self.token_secret}",
+                }
+                resp = await client.request(method_upper, url, headers=headers, params=params, data=data)
+                if resp.status_code == 200:
+                    return resp.json().get("data")
+                elif resp.status_code not in {401, 403} or not (self.user and self.password):
+                    resp.raise_for_status()
+
+            # 2. Ticket + CSRF Prevention Token fallback
+            await self._ensure_ticket_authenticated(client)
+            headers = {
+                "Accept": "application/json",
+                "Cookie": f"PVEAuthCookie={self._ticket}",
+            }
+            if self._csrf_token:
+                headers["CSRFPreventionToken"] = self._csrf_token
+            resp = await client.request(method_upper, url, headers=headers, params=params, data=data)
+            resp.raise_for_status()
+            return resp.json().get("data")
+
+    async def resolve_vm_node(self, vmid: int, node: Optional[str] = None) -> Optional[str]:
+        """Auto-detect which Proxmox cluster node hosts a given VMID."""
+        if node:
+            return node
+        try:
+            resources = await self.get_cluster_resources(resource_type="vm")
+            for r in resources:
+                if int(r.get("vmid", -1)) == int(vmid):
+                    return r.get("node")
+        except Exception:
+            pass
+        try:
+            nodes = await self.get_nodes()
+            if nodes:
+                return nodes[0].get("node")
+        except Exception:
+            pass
+        return None
+
+    async def get_vm_config(self, node: str, vmid: int) -> Dict[str, Any]:
+        """Retrieve current hardware and network configuration for a QEMU VM."""
+        res = await self._request("GET", f"/nodes/{node}/qemu/{vmid}/config")
+        return res if isinstance(res, dict) else {}
+
+    async def create_vm_snapshot(
+        self,
+        node: str,
+        vmid: int,
+        snapname: str,
+        description: str = "Jarvis SOAR Forensic Snapshot",
+        vmstate: bool = False,
+    ) -> Any:
+        """Trigger an online ZFS/storage snapshot of a QEMU VM (optionally capturing live RAM state)."""
+        payload: Dict[str, Any] = {
+            "snapname": snapname,
+            "description": description,
+            "vmstate": 1 if vmstate else 0,
+        }
+        return await self._request("POST", f"/nodes/{node}/qemu/{vmid}/snapshot", data=payload)
+
+    async def set_vm_nic_link_state(
+        self,
+        node: str,
+        vmid: int,
+        net_iface: str = "net0",
+        link_down: bool = True,
+    ) -> Dict[str, Any]:
+        """Simulate unplugging or reconnecting a VM's virtual NIC (`link_down=1` or `0`)."""
+        config = await self.get_vm_config(node, vmid)
+        current_net = config.get(net_iface)
+        if not current_net:
+            raise ValueError(f"Network interface '{net_iface}' not found on VM {vmid} (node {node}).")
+
+        # Parse comma-separated parts and strip existing link_down parameter
+        parts = [p.strip() for p in str(current_net).split(",") if p.strip() and not p.strip().startswith("link_down=")]
+        if link_down:
+            parts.append("link_down=1")
+        new_net_spec = ",".join(parts)
+
+        await self._request("PUT", f"/nodes/{node}/qemu/{vmid}/config", data={net_iface: new_net_spec})
+        return {
+            "vmid": vmid,
+            "node": node,
+            "interface": net_iface,
+            "previous_spec": current_net,
+            "new_spec": new_net_spec,
+            "link_down": link_down,
+        }
+

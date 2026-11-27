@@ -42,6 +42,7 @@ ENV/
 es_data/
 kibana_data/
 ollama_models/
+mcp-server/config/jarvis_soar_blocklist.txt
 *.log
 *.tar
 *.gz

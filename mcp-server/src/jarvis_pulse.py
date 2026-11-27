@@ -122,8 +122,8 @@ class JarvisPulseDaemon:
         self.morning_compile_hour = morning_compile_hour
         self.morning_compile_minute = morning_compile_minute
 
-        self._last_soar_ts = 0.0
-        self._last_hygiene_ts = 0.0
+        self._last_soar_ts = -float("inf")
+        self._last_hygiene_ts = -float("inf")
         self._last_morning_brief_date: Optional[str] = None
 
     async def run_single_cycle(

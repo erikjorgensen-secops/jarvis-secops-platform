@@ -5,7 +5,7 @@
 [![Proxmox VE](https://img.shields.io/badge/Proxmox_VE-Virtualization-E57000?style=for-the-badge&logo=proxmox&logoColor=white)](https://www.proxmox.com/)
 [![Ollama GPU](https://img.shields.io/badge/Ollama_GPU-Local_Inference-black?style=for-the-badge&logo=nvidia&logoColor=white)](https://ollama.ai/)
 [![Built in Antigravity](https://img.shields.io/badge/Built_in-Google_Antigravity-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://idx.dev/)
-[![Python Tests](https://img.shields.io/badge/Pytest-54_Passed_(100%25)-success?style=for-the-badge&logo=pytest&logoColor=white)](mcp-server/tests)
+[![Python Tests](https://img.shields.io/badge/Pytest-56_Passed_(100%25)-success?style=for-the-badge&logo=pytest&logoColor=white)](mcp-server/tests)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](LICENSE)
 
 An enterprise-grade, hybrid Security Operations (SecOps) platform that unifies perimeter firewall intelligence, endpoint telemetry, virtualization observability, threat intelligence & asset vulnerability management, and agentic AI incident triage into an air-gapped, zero-cloud architecture.
@@ -82,7 +82,7 @@ flowchart TD
 | **Warm Inference Latency** | **513 ms** | Sub-second threat triage without cloud API hops |
 | **Reasoning Model Support** | Native thinking extraction | Captures chain-of-thought traces (`qwen3.5:9b`) without payload truncation |
 | **SIEM Storage Efficiency** | **Elasticsearch Index Lifecycle** | Automated single-node data streams with rollover policies |
-| **Test Suite Reliability** | **54 / 54 Passing (100%)** | Full unit test coverage across MCP tools, SOAR guardrails, Dynamic Panes, Raindrop self-healing, detection curation, threat intel, and AI harness |
+| **Test Suite Reliability** | **56 / 56 Passing (100%)** | Full unit test coverage across MCP tools, SOAR guardrails, Dynamic Panes, Raindrop self-healing, CPE semver filtering, Purple-Team drills, detection curation, threat intel, and AI harness |
 
 ---
 
@@ -141,6 +141,7 @@ The **Jarvis FastMCP Server** (`mcp-server/`) exposes **38 enterprise tools** an
 | | `get_jarvis_workspace_state` | Fetches unified workspace telemetry across all 5 Lenses, Pinned HUD, and Raindrop Baseline. |
 | | `evaluate_raindrop_baseline` | Evaluates Lens 5 (The Raindrop Pond): compares Log Pipeline, Ollama GPU Baseline, Proxmox/ZFS, and Stack Patching against Hybrid Golden + 7d Rolling Baselines with Night-Mode Guard & Self-Healing. |
 | | `compile_jarvis_morning_brief` | Compiles and indexes the 07:00 AM Morning Brief (scheduled at 06:45 AM on the SIEM node) with local Ollama synthesis. |
+| | `run_purple_team_drill` | Safely injects or clears synthetic Atomic Red Team ECS detection signals (`T1003.001`, `T1059.001`) to verify P0/P1 HUD alerting and Lens 2 auto-morphing. |
 | **SIEM & Threat Intel** | `get_cluster_health` | Checks Elastic cluster status, shard health, and top 15 indices. |
 | | `search_security_events` | Flexible Lucene query search across any ECS data stream with time bounds. |
 | | `triage_unifi_firewall` | Aggregates perimeter drop spikes, top attacker IPs, targeted ports, and rules. |

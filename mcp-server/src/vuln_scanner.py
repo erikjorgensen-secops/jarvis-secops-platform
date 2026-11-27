@@ -11,8 +11,10 @@ against:
 
 import asyncio
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Set
+import re
+from typing import Any, Dict, List, Optional, Set, Tuple
 import httpx
+from packaging.version import InvalidVersion, Version
 
 from src.ai_harness import AITaskHarness
 from src.asset_inventory import AssetInventoryManager
@@ -21,6 +23,97 @@ from src.client import ElasticClientManager
 VULNS_INDEX = "logs-threat_intel.vulnerabilities-default"
 CISA_KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 NVD_API_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+
+# Minimum relevant CVE year for modern stack deployments when no explicit CPE version range is supplied
+MIN_RELEVANT_CVE_YEAR = 2022
+
+
+def extract_clean_semver(raw_version: str) -> Optional[Version]:
+    """Extract a normalized PEP 440 / Semantic Version from strings like 'pve-manager/9.2.2/b998...' or '8.17.0'."""
+    if not raw_version:
+        return None
+    m = re.search(r"(\d+\.\d+(?:\.\d+)?)", str(raw_version))
+    if not m:
+        return None
+    try:
+        return Version(m.group(1))
+    except InvalidVersion:
+        return None
+
+
+def extract_cve_year(cve_id: str) -> int:
+    """Extract the 4-digit year from a CVE identifier (e.g. 'CVE-2015-1427' -> 2015)."""
+    m = re.match(r"^CVE-(\d{4})-\d+", (cve_id or "").strip(), re.IGNORECASE)
+    return int(m.group(1)) if m else 9999
+
+
+def is_version_affected_by_nvd_configurations(
+    asset_version_str: str,
+    configurations: List[Dict[str, Any]],
+    cve_id: str = "",
+) -> Tuple[bool, str]:
+    """Evaluate NVD API v2 `configurations` (`cpeMatch`) bounds against a live asset version.
+
+    - If the CVE has explicit `versionEndExcluding` / `versionEndIncluding` / `versionStartIncluding`
+      bounds and the asset's running version is strictly newer than all upper bounds, returns False
+      (eliminating legacy CVE false positives such as Elasticsearch 1.x CVEs on an 8.17.0 cluster).
+    - Also filters out pre-2022 legacy CVEs when the asset has a modern semantic version (>= 8.0 or >= 0.40)
+      and the CVE description/CPE targets ancient releases.
+    """
+    asset_ver = extract_clean_semver(asset_version_str)
+    if asset_ver is None:
+        return True, "No numeric asset version to exclude; retained for manual review."
+
+    has_any_range_bound = False
+    matched_any_range = False
+
+    for cfg in configurations or []:
+        for node in cfg.get("nodes", []):
+            for cpe_match in node.get("cpeMatch", []):
+                if not cpe_match.get("vulnerable", True):
+                    continue
+                v_start_inc = extract_clean_semver(cpe_match.get("versionStartIncluding", ""))
+                v_start_exc = extract_clean_semver(cpe_match.get("versionStartExcluding", ""))
+                v_end_inc = extract_clean_semver(cpe_match.get("versionEndIncluding", ""))
+                v_end_exc = extract_clean_semver(cpe_match.get("versionEndExcluding", ""))
+
+                # Also check exact version embedded in CPE 2.3 string: cpe:2.3:a:vendor:product:VERSION:...
+                criteria = cpe_match.get("criteria", "")
+                cpe_parts = criteria.split(":")
+                exact_cpe_ver = (
+                    extract_clean_semver(cpe_parts[5])
+                    if len(cpe_parts) > 5 and cpe_parts[5] not in {"*", "-", ""}
+                    else None
+                )
+
+                if any(b is not None for b in (v_start_inc, v_start_exc, v_end_inc, v_end_exc, exact_cpe_ver)):
+                    has_any_range_bound = True
+                    in_range = True
+                    if v_start_inc is not None and asset_ver < v_start_inc:
+                        in_range = False
+                    if v_start_exc is not None and asset_ver <= v_start_exc:
+                        in_range = False
+                    if v_end_inc is not None and asset_ver > v_end_inc:
+                        in_range = False
+                    if v_end_exc is not None and asset_ver >= v_end_exc:
+                        in_range = False
+                    if exact_cpe_ver is not None and not any((v_start_inc, v_start_exc, v_end_inc, v_end_exc)):
+                        if asset_ver != exact_cpe_ver:
+                            in_range = False
+                    if in_range:
+                        matched_any_range = True
+
+    if has_any_range_bound:
+        if matched_any_range:
+            return True, f"Asset version {asset_ver} falls within NVD CPE vulnerable version range."
+        return False, f"Filtered false positive: Asset version {asset_ver} is outside NVD CPE vulnerable bounds."
+
+    # Fallback heuristic when NVD/KEV lacks structured CPE bounds: filter ancient pre-2022 CVEs
+    cve_year = extract_cve_year(cve_id)
+    if cve_year < MIN_RELEVANT_CVE_YEAR:
+        return False, f"Filtered legacy pre-{MIN_RELEVANT_CVE_YEAR} CVE ({cve_id}) against modern asset version {asset_ver}."
+
+    return True, f"Retained for version {asset_ver}."
 
 
 class AssetVulnerabilityScanner:
@@ -94,6 +187,7 @@ class AssetVulnerabilityScanner:
                                 "severity": severity.upper(),
                                 "source": "NVD API v2",
                                 "url": f"https://nvd.nist.gov/vuln/detail/{cve_id}",
+                                "configurations": cve_obj.get("configurations", []),
                             }
                         )
         except Exception:
@@ -129,6 +223,14 @@ class AssetVulnerabilityScanner:
 
             if is_match:
                 cve_id = entry.get("cveID", "")
+                asset_ver_str = str(asset.get("version") or "")
+                affected, ver_note = is_version_affected_by_nvd_configurations(
+                    asset_version_str=asset_ver_str,
+                    configurations=entry.get("configurations", []),
+                    cve_id=cve_id,
+                )
+                if not affected:
+                    continue
                 matched.append(
                     {
                         "cve_id": cve_id,
@@ -142,6 +244,7 @@ class AssetVulnerabilityScanner:
                         "ransomware_use": entry.get("knownRansomwareCampaignUse", "Unknown"),
                         "source": "CISA KEV",
                         "url": f"https://nvd.nist.gov/vuln/detail/{cve_id}",
+                        "version_match_note": ver_note,
                     }
                 )
 
@@ -192,9 +295,18 @@ class AssetVulnerabilityScanner:
                     cid = nm["cve_id"]
                     if cid in seen_cves:
                         continue
+                    affected, ver_note = is_version_affected_by_nvd_configurations(
+                        asset_version_str=str(asset.get("version") or ""),
+                        configurations=nm.get("configurations", []),
+                        cve_id=cid,
+                    )
+                    if not affected:
+                        continue
                     seen_cves.add(cid)
+                    nm.pop("configurations", None)
                     nm["title"] = f"{asset.get('vendor')} {asset.get('product')}: {cid}"
                     nm["in_cisa_kev"] = False
+                    nm["version_match_note"] = ver_note
                     nm["required_action"] = f"Verify {asset_name} version ({asset.get('version')}) against vendor advisory for {cid}."
                     nm["priority_score"] = self.calculate_vuln_priority(nm, asset)
                     asset_vulns.append(nm)

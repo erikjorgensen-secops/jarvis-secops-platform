@@ -1174,6 +1174,31 @@ async def compile_jarvis_morning_brief(
     )
 
 
+@mcp.tool(
+    name="run_purple_team_drill",
+    description=(
+        "Purple-Team / Atomic Red Team Verification Runner: Safely injects a synthetic ECS endpoint detection signal "
+        "(e.g. T1003.001 Credential Dumping or T1059.001 Hidden Conhost Execution) to verify P0/P1 HUD alerting and "
+        "automatic Lens 2 (Tactical Hunt) pane morphing, or cleans up synthetic drill alerts."
+    ),
+)
+async def run_purple_team_drill(
+    technique_id: Annotated[
+        str,
+        Field(description="MITRE ATT&CK technique ID to simulate ('T1003.001' or 'T1059.001')"),
+    ] = "T1003.001",
+    cleanup_previous: Annotated[
+        bool,
+        Field(description="If True, removes synthetic drill alerts and resets the P0/P1 HUD counter"),
+    ] = False,
+) -> Dict[str, Any]:
+    """Trigger or clean up a safe Purple-Team Atomic Red Team detection drill."""
+    return await workspace_state.run_purple_team_atomic_drill(
+        technique_id=technique_id,
+        cleanup_previous=cleanup_previous,
+    )
+
+
 if __name__ == "__main__":
     mcp.run()
 

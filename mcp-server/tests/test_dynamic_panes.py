@@ -6,6 +6,7 @@ import pytest
 
 from src.jarvis_pulse import JarvisPulseDaemon
 from src.server import JARVIS_PANE_META, JARVIS_PANE_URI, jarvis_dynamic_pane_html
+from src.vuln_scanner import is_version_affected_by_nvd_configurations
 from src.workspace_state import GOLDEN_BASELINES, JarvisWorkspaceStateManager
 
 
@@ -198,3 +199,59 @@ def test_mcp_app_pane_html_resource():
     assert "Jarvis Dynamic Security Panes" in html
     assert "ui/initialize" in html
     assert "pond-canvas" in html
+
+
+def test_cpe_semantic_version_filtering_eliminates_legacy_false_positives():
+    """Verify NVD CPE range and legacy CVE year filtering eliminates Elasticsearch 1.x false positives on 8.17.0."""
+    nvd_cfg_es1x = [
+        {
+            "nodes": [
+                {
+                    "cpeMatch": [
+                        {
+                            "vulnerable": True,
+                            "criteria": "cpe:2.3:a:elastic:elasticsearch:*:*:*:*:*:*:*:*",
+                            "versionStartIncluding": "1.3.0",
+                            "versionEndExcluding": "1.4.3",
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+    affected, reason = is_version_affected_by_nvd_configurations("8.17.0", nvd_cfg_es1x, "CVE-2015-1427")
+    assert affected is False
+    assert "outside NVD CPE vulnerable bounds" in reason
+
+    # Verify an active range covering 8.17.0 is retained
+    nvd_cfg_es8 = [
+        {
+            "nodes": [
+                {
+                    "cpeMatch": [
+                        {
+                            "vulnerable": True,
+                            "criteria": "cpe:2.3:a:elastic:elasticsearch:*:*:*:*:*:*:*:*",
+                            "versionStartIncluding": "8.0.0",
+                            "versionEndExcluding": "8.18.0",
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+    affected_8, _ = is_version_affected_by_nvd_configurations("8.17.0", nvd_cfg_es8, "CVE-2026-9999")
+    assert affected_8 is True
+
+
+@pytest.mark.asyncio
+async def test_purple_team_atomic_drill_triggers_incident_mode():
+    """Verify Purple-Team Atomic Red Team drill injects signal and resets mode override to incident."""
+    mgr, _, _ = _build_mock_state_manager()
+    res = await mgr.run_purple_team_atomic_drill(technique_id="T1003.001", cleanup_previous=False)
+    assert res["status"] == "triggered"
+    assert res["auto_morphed_to"] == "incident"
+    assert "T1003.001" in res["rule_name"]
+
+    clean_res = await mgr.run_purple_team_atomic_drill(cleanup_previous=True)
+    assert clean_res["status"] == "cleaned"

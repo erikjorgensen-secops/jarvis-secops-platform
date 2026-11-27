@@ -62,6 +62,7 @@ class AITaskHarness:
 
     DEFAULT_DATA_STREAM = "logs-ai.agent_tasks-default"
     DEFAULT_HEALTH_STREAM = "logs-ai.health-default"
+    GTX_1070_VRAM_MB = 8192.0
 
     def __init__(
         self,
@@ -75,6 +76,33 @@ class AITaskHarness:
         self.proxmox = proxmox_manager or ProxmoxClientManager()
         self.data_stream = data_stream or os.getenv("AI_AUDIT_DATA_STREAM", self.DEFAULT_DATA_STREAM)
         self.health_stream = os.getenv("AI_HEALTH_DATA_STREAM", self.DEFAULT_HEALTH_STREAM)
+
+    async def ensure_vram_headroom_for_model(self, target_model: str) -> List[str]:
+        """Pre-emptively unload co-resident Ollama models if switching models on the 8GB GTX 1070
+        would cause VRAM spill to system RAM and cold-start timeouts.
+        """
+        unloaded: List[str] = []
+        try:
+            running = await self.ollama.get_running_models()
+            if not running:
+                return unloaded
+            is_heavy_target = "9b" in target_model.lower() or "7b" in target_model.lower() or "8b" in target_model.lower()
+            total_vram_mb = sum(float(m.get("size_vram_mb", 0.0)) for m in running)
+            for m in running:
+                m_name = m.get("name", "")
+                if not m_name or m_name == target_model:
+                    continue
+                # Always unload other models before loading a 7B-9B model on 8GB GTX 1070,
+                # or if current VRAM usage is already > 4500 MB
+                if is_heavy_target or total_vram_mb > 4500.0 or "9b" in m_name.lower():
+                    try:
+                        await self.ollama.unload_model(m_name)
+                        unloaded.append(m_name)
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        return unloaded
 
     async def sample_infrastructure(self) -> Dict[str, Any]:
         """Sample current GPU VRAM allocation, active Ollama models, and Proxmox node telemetry."""
@@ -165,6 +193,11 @@ class AITaskHarness:
             options["temperature"] = temperature
         if max_tokens is not None:
             options["num_predict"] = max_tokens
+        if "9b" in model.lower():
+            # Cap context window to 2048 on 8GB GTX 1070 so KV cache stays 100% in GPU VRAM
+            options.setdefault("num_ctx", 2048)
+
+        preemptively_unloaded = await self.ensure_vram_headroom_for_model(model)
 
         generation_result: Optional[Dict[str, Any]] = None
         error_info: Optional[Dict[str, Any]] = None

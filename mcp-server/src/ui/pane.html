@@ -541,6 +541,24 @@
         titleEl.textContent = 'TACTICAL INCIDENT & THREAT HUNT WORKBENCH';
         repEl.textContent = 'UNBUNDLES: EDR TRIAGE + THREAT INTEL';
         const attackers = (s.incident && s.incident.top_attackers) || [];
+        const detAlerts = (s.incident && s.incident.detection_alerts) || [];
+
+        const alertRows = detAlerts.map(al => `
+          <div class="row-item" style="border-left:2px solid var(--cyber-magenta);">
+            <div>
+              <strong style="color:var(--cyber-magenta)">▲ [${al.severity}] ${al.rule_name}</strong>
+              <span class="pill pill-danger mono">${al.mitre_tactic || 'SIGNAL'}</span>
+              <div class="muted mono" style="font-size:11px; margin-top:2px;">
+                HOST: <strong>${al.host}</strong> • PROC: ${al.process_name} • CMD: ${(al.command_line || '').slice(0, 85)}
+              </div>
+            </div>
+            <div style="display:flex; gap:4px;">
+              <button class="btn-danger" onclick="callJarvisTool('run_purple_team_drill', {cleanup_previous: true}).then(() => refreshWorkspaceState(false))">CLEAR DRILL</button>
+              <button onclick="handoffToChat('Triage detection alert ${al.rule_name} on ${al.host} and recommend containment.', ${JSON.stringify(al).replace(/"/g, '&quot;')})">AI UPLINK</button>
+            </div>
+          </div>
+        `).join('');
+
         const rows = attackers.length ? attackers.map(a => `
           <div class="row-item">
             <div>
@@ -558,9 +576,13 @@
         `).join('') : `<div class="row-item muted mono">ZERO EXTERNAL PERIMETER BREACH VECTORS IN CURRENT WINDOW.</div>`;
 
         bodyEl.innerHTML = `
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          ${alertRows ? `<div class="muted mono" style="margin-bottom:4px; font-size:10px; color:var(--cyber-magenta)">ACTIVE KIBANA &amp; ENDPOINT DETECTION SIGNALS (${detAlerts.length}):</div>${alertRows}` : ''}
+          <div style="display:flex; justify-content:space-between; align-items:center; margin:8px 0;">
             <span class="muted mono" style="font-size:10px;">EXTERNAL VECTORS CORRELATED ACROSS UNIFI (.1) &amp; CTI FEEDS:</span>
-            <button class="btn-primary" onclick="callJarvisTool('soar_run_autonomous_sweep', {top_n: 5}).then(() => refreshWorkspaceState(false))">⚡ EXEC PERIMETER SWEEP</button>
+            <div style="display:flex; gap:4px;">
+              <button class="btn-danger" onclick="callJarvisTool('run_purple_team_drill', {technique_id: 'T1003.001'}).then(() => { activeMode='incident'; refreshWorkspaceState(false); })">🎯 ATOMIC DRILL (T1003)</button>
+              <button class="btn-primary" onclick="callJarvisTool('soar_run_autonomous_sweep', {top_n: 5}).then(() => refreshWorkspaceState(false))">⚡ EXEC PERIMETER SWEEP</button>
+            </div>
           </div>
           ${rows}
         `;
@@ -587,7 +609,10 @@
           <div class="grid-3">
             <div class="row-item"><div><div class="muted mono" style="font-size:10px;">CANDIDATE POOL</div><strong class="mono" style="color:var(--cyber-cyan)">${eng.candidates_count || 0} RULES</strong></div></div>
             <div class="row-item"><div><div class="muted mono" style="font-size:10px;">TUNED &amp; STAGED</div><strong class="mono" style="color:var(--cyber-teal)">${eng.tuned_count || 0} READY</strong></div></div>
-            <div class="row-item"><button class="btn-primary" style="width:100%" onclick="callJarvisTool('analyze_candidate_rules', {limit: 10})">RUN 7D RETRO DRY-RUN</button></div>
+            <div class="row-item" style="display:flex; gap:4px;">
+              <button class="btn-primary" style="flex:1" onclick="callJarvisTool('analyze_candidate_rules', {limit: 10})">7D DRY-RUN</button>
+              <button class="btn-danger" style="flex:1" onclick="callJarvisTool('run_purple_team_drill', {technique_id: 'T1003.001'}).then(() => { activeMode='incident'; refreshWorkspaceState(false); })">🎯 ATOMIC DRILL</button>
+            </div>
           </div>
           ${rows}
         `;

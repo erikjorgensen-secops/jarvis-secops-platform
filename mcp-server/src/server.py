@@ -6,6 +6,7 @@ and Windows endpoint Sysmon logs.
 """
 
 import asyncio
+from pathlib import Path
 from typing import Annotated, Any, Dict, List, Optional
 from fastmcp import FastMCP
 from pydantic import Field
@@ -21,6 +22,18 @@ from src.threat_feeds import ThreatFeedPipeline
 from src.vuln_scanner import AssetVulnerabilityScanner
 from src.identity_osint import IdentityExposureMonitor
 from src.soar_engine import SOAREngine
+from src.workspace_state import JarvisWorkspaceStateManager
+
+JARVIS_PANE_URI = "ui://jarvis/pane.html"
+JARVIS_PANE_META = {
+    "ui": {"resourceUri": JARVIS_PANE_URI},
+    "com.google.antigravity/ui": {
+        "entrypoints": [
+            {"type": "aux_pane", "title": "Jarvis Dynamic Panes"},
+            {"type": "global", "title": "Jarvis SecOps Panes"},
+        ]
+    },
+}
 
 # Initialize FastMCP Server
 mcp = FastMCP("jarvis-elastic-siem")
@@ -47,6 +60,17 @@ soar_engine = SOAREngine(
     proxmox_manager=proxmox_manager,
     threat_intel=threat_intel,
     ai_harness=ai_harness,
+)
+workspace_state = JarvisWorkspaceStateManager(
+    es_manager=es_manager,
+    proxmox_manager=proxmox_manager,
+    ollama_manager=ollama_manager,
+    ai_harness=ai_harness,
+    soar_engine=soar_engine,
+    rule_curator=rule_curator,
+    asset_inventory=asset_inventory,
+    vuln_scanner=vuln_scanner,
+    identity_monitor=identity_monitor,
 )
 
 
@@ -1046,7 +1070,112 @@ async def soar_run_autonomous_sweep(
     )
 
 
+@mcp.resource(
+    JARVIS_PANE_URI,
+    name="Jarvis Dynamic Security Panes",
+    mime_type="text/html;profile=mcp-app",
+    meta={"ui": {"prefersBorder": False}},
+)
+def jarvis_dynamic_pane_html() -> str:
+    """Serve the self-contained Jarvis Dynamic Security Panes MCP App UI."""
+    ui_path = Path(__file__).resolve().parent / "ui" / "pane.html"
+    return ui_path.read_text(encoding="utf-8")
+
+
+@mcp.tool(
+    name="open_jarvis_pane",
+    title="Jarvis Dynamic Panes",
+    description=(
+        "Open or morph the Jarvis Dynamic Security Sidecar Pane inside Antigravity across the 5 Lenses: "
+        "'morning' (07:00 AM Brief & SOAR Queue), 'incident' (Analyst Threat Hunt Workbench), "
+        "'engineering' (Detection Rule Studio), 'posture' (Asset & CISA KEV Matrix), or "
+        "'health' (The Raindrop Pond: Log Pipeline, AI Baseline & Stack Patching)."
+    ),
+    meta=JARVIS_PANE_META,
+)
+async def open_jarvis_pane(
+    mode: Annotated[
+        Optional[str],
+        Field(description="Optional Lens to morph to: 'morning', 'incident', 'engineering', 'posture', 'health', or 'auto'"),
+    ] = None,
+    focus_entity: Annotated[
+        Optional[str],
+        Field(description="Optional IP, VMID, CVE, or rule filename to focus inside the active Lens"),
+    ] = None,
+    auto_heal: Annotated[
+        bool,
+        Field(description="Whether to run safe autonomous self-healing (VRAM spill unload & expired TTL pruning)"),
+    ] = True,
+) -> Dict[str, Any]:
+    """Open or morph the Jarvis Dynamic Security Pane and return the full workspace state."""
+    return await workspace_state.get_full_workspace_state(
+        requested_mode=mode,
+        focus_entity=focus_entity,
+        auto_heal=auto_heal,
+    )
+
+
+@mcp.tool(
+    name="get_jarvis_workspace_state",
+    description="Fetch the live Jarvis Dynamic Workspace State across all 5 Lenses, Pinned Telemetry HUD, and Raindrop Baseline.",
+)
+async def get_jarvis_workspace_state(
+    mode: Annotated[
+        Optional[str],
+        Field(description="Optional Lens override ('morning', 'incident', 'engineering', 'posture', 'health', or 'auto')"),
+    ] = None,
+    focus_entity: Annotated[
+        Optional[str],
+        Field(description="Optional entity to focus in the workspace state"),
+    ] = None,
+    auto_heal: Annotated[
+        bool,
+        Field(description="Run safe autonomous self-healing during evaluation"),
+    ] = True,
+) -> Dict[str, Any]:
+    """Return the unified Jarvis workspace state for the Dynamic Pane and AI Co-Pilot."""
+    return await workspace_state.get_full_workspace_state(
+        requested_mode=mode,
+        focus_entity=focus_entity,
+        auto_heal=auto_heal,
+    )
+
+
+@mcp.tool(
+    name="evaluate_raindrop_baseline",
+    description=(
+        "Evaluate Lens 5 (The Raindrop Pond): compares live Log Ingestion, Ollama GPU Inference (tok/s & VRAM), "
+        "Proxmox/ZFS Infrastructure, and Stack Patching against the Hybrid Pinned Golden + 7-Day Rolling Baseline, "
+        "with Night-Mode Guard for Workstation-01 (.10) and autonomous self-healing."
+    ),
+)
+async def evaluate_raindrop_baseline(
+    auto_heal: Annotated[
+        bool,
+        Field(description="Automatically heal safe operational drift (unload idle secondary VRAM models & prune expired WAN TTL blocks)"),
+    ] = True,
+) -> Dict[str, Any]:
+    """Run the Raindrop Health & Baseline evaluation and optional self-healing."""
+    return await workspace_state.evaluate_raindrop_health(auto_heal=auto_heal)
+
+
+@mcp.tool(
+    name="compile_jarvis_morning_brief",
+    description="Compile and index the 07:00 AM Morning Brief (scheduled daily at 06:45 AM on 10.0.0.20) with local Ollama executive synthesis.",
+)
+async def compile_jarvis_morning_brief(
+    hours_back: Annotated[int, Field(description="Lookback window in hours for overnight summary")] = 24,
+    generate_ai_synthesis: Annotated[bool, Field(description="Use local Ollama llama3.2:3b to synthesize the executive brief")] = True,
+) -> Dict[str, Any]:
+    """Compile and store the 07:00 AM Morning Brief."""
+    return await workspace_state.compile_morning_brief(
+        hours_back=hours_back,
+        generate_ai_synthesis=generate_ai_synthesis,
+    )
+
+
 if __name__ == "__main__":
     mcp.run()
+
 
 

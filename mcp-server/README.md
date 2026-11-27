@@ -4,7 +4,15 @@ An asynchronous FastMCP server that connects AI assistants and multi-agent orche
 
 ---
 
-## 🛠️ Available MCP Tools (34 Tools)
+## 🛠️ Available MCP Tools (38 Tools + `ui://jarvis/pane.html` MCP App)
+
+### 🪟 Dynamic Security Panes, Raindrop Baseline & 24/7 Jarvis Pulse (`logs-jarvis.workspace_state-default`)
+| Tool Name | Parameters | Description |
+| :--- | :--- | :--- |
+| `open_jarvis_pane` | `mode`, `focus_entity`, `auto_heal` | Opens or morphs the Jarvis Dynamic Security Sidecar Pane (`ui://jarvis/pane.html`) across the 5 Lenses (`morning`, `incident`, `engineering`, `posture`, `health`). |
+| `get_jarvis_workspace_state` | `mode`, `focus_entity`, `auto_heal` | Returns the unified Jarvis workspace state across all 5 Lenses, Pinned Telemetry HUD, and Raindrop Baseline. |
+| `evaluate_raindrop_baseline` | `auto_heal` | Evaluates Lens 5 (The Raindrop Pond): compares Log Pipeline, Ollama GPU Baseline, Proxmox/ZFS, and Stack Patching against Hybrid Golden + 7d Rolling Baselines with Night-Mode Guard & Self-Healing. |
+| `compile_jarvis_morning_brief` | `hours_back`, `generate_ai_synthesis` | Compiles and indexes the 07:00 AM Morning Brief (scheduled daily at 06:45 AM on `10.0.0.20`) with local Ollama executive synthesis. |
 
 ### 🛡️ Elastic SIEM, Threat Intelligence & Network Telemetry
 | Tool Name | Parameters | Description |

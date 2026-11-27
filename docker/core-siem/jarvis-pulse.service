@@ -1,0 +1,17 @@
+[Unit]
+Description=Jarvis Pulse 24/7 Autonomous SecOps, SOAR & Raindrop Baseline Service (Proxmox VM 100)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/jarvis/mcp-server
+Environment="ELASTIC_HOST=127.0.0.1"
+Environment="OLLAMA_HOST=127.0.0.1"
+ExecStart=/usr/bin/python3 -m src.jarvis_pulse --interval 60
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

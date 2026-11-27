@@ -1,0 +1,200 @@
+"""Unit tests for Jarvis Dynamic Security Panes, Raindrop Baseline & Self-Healing, and Jarvis Pulse Daemon."""
+
+from datetime import datetime
+from unittest.mock import AsyncMock, MagicMock
+import pytest
+
+from src.jarvis_pulse import JarvisPulseDaemon
+from src.server import JARVIS_PANE_META, JARVIS_PANE_URI, jarvis_dynamic_pane_html
+from src.workspace_state import GOLDEN_BASELINES, JarvisWorkspaceStateManager
+
+
+def _build_mock_state_manager():
+    es_manager = MagicMock()
+    es_client = AsyncMock()
+    async def _mock_count(index="", query=None):
+        if "vulnerabilities" in index:
+            return {"count": 0}
+        return {"count": 135000}
+
+    es_client.count.side_effect = _mock_count
+    es_client.cluster.health.return_value = {"status": "yellow", "active_primary_shards": 46}
+    es_client.search.return_value = {
+        "hits": {"total": {"value": 0}, "hits": []},
+        "aggregations": {
+            "by_model": {
+                "buckets": [
+                    {"key": "llama3.2:3b", "avg_tps": {"value": 108.4}},
+                    {"key": "qwen3.5:9b", "avg_tps": {"value": 11.8}},
+                ]
+            },
+            "top_ips": {
+                "buckets": [
+                    {
+                        "key": "185.220.101.42",
+                        "doc_count": 94,
+                        "country": {"buckets": [{"key": "Germany"}]},
+                        "asn": {"buckets": [{"key": "AS205100"}]},
+                        "ports": {"buckets": [{"key": 22}, {"key": 3389}]},
+                    }
+                ]
+            },
+        },
+    }
+    es_client.index.return_value = {"_id": "test-doc-id"}
+    es_manager.get_client.return_value = es_client
+
+    proxmox_manager = MagicMock()
+    proxmox_manager.is_configured.return_value = True
+    proxmox_manager.get_nodes = AsyncMock(return_value=[{"node": "pve", "status": "online", "cpu": 0.14, "mem": 16 * 1024**3, "maxmem": 32 * 1024**3}])
+    proxmox_manager.get_node_status = AsyncMock(
+        return_value={
+            "pveversion": "pve-manager/9.2.2",
+            "cpu": 0.142,
+            "memory": {"used": 16 * 1024**3, "total": 32 * 1024**3},
+        }
+    )
+    proxmox_manager.get_cluster_resources = AsyncMock(
+        return_value=[
+            {
+                "storage": "JarvisRAID",
+                "maxdisk": int(11.03 * (1024**4)),
+                "disk": int(0.53 * (1024**4)),
+            }
+        ]
+    )
+
+    ollama_manager = MagicMock()
+    ollama_manager.get_running_models = AsyncMock(
+        return_value=[{"name": "llama3.2:3b", "size_vram_mb": 2150.0}]
+    )
+    ollama_manager.get_installed_models = AsyncMock(
+        return_value=[
+            {"name": "llama3.2:3b", "size_gb": 2.0},
+            {"name": "qwen3.5:9b", "size_gb": 6.55},
+        ]
+    )
+    ollama_manager.get_version = AsyncMock(return_value="0.40.6")
+    ollama_manager.unload_model = AsyncMock(return_value={"status": "unloaded"})
+
+    ai_harness = MagicMock()
+    ai_harness.execute_and_audit = AsyncMock(
+        return_value={
+            "status": "success",
+            "completion": "07:00 AM Brief: All 4 Raindrop subsystems nominal at 100%.",
+            "tokens_per_second": 108.4,
+        }
+    )
+
+    soar_engine = MagicMock()
+    soar_engine.list_soar_actions = AsyncMock(
+        return_value={
+            "status": "success",
+            "actions": [
+                {
+                    "action_id": "soar-unifi-blk-111",
+                    "playbook": "unifi_wan_ip_block",
+                    "status": "pending_approval",
+                    "severity": "MEDIUM",
+                    "target": "45.148.10.92",
+                    "reason": "Staged medium-risk WAN scanner",
+                }
+            ],
+        }
+    )
+    soar_engine.unblock_wan_ip = AsyncMock(return_value={"status": "rolled_back"})
+    soar_engine.run_autonomous_wan_soar_sweep = AsyncMock(
+        return_value={"status": "success", "auto_blocked_count": 2, "staged_for_approval_count": 1}
+    )
+
+    mgr = JarvisWorkspaceStateManager(
+        es_manager=es_manager,
+        proxmox_manager=proxmox_manager,
+        ollama_manager=ollama_manager,
+        ai_harness=ai_harness,
+        soar_engine=soar_engine,
+        rule_curator=MagicMock(),
+        asset_inventory=MagicMock(),
+        vuln_scanner=MagicMock(),
+        identity_monitor=MagicMock(),
+    )
+    return mgr, ollama_manager, soar_engine
+
+
+def test_Workstation-01_night_mode_window():
+    """Verify Workstation-01 (.10) Night-Mode detection between 22:00 and 07:00 local time."""
+    night_dt = datetime(2026, 11, 27, 2, 30)
+    day_dt = datetime(2026, 11, 27, 11, 15)
+    assert JarvisWorkspaceStateManager.is_Workstation-01_night_window(night_dt) is True
+    assert JarvisWorkspaceStateManager.is_Workstation-01_night_window(day_dt) is False
+
+
+@pytest.mark.asyncio
+async def test_raindrop_baseline_and_vram_auto_heal():
+    """Verify Raindrop Health evaluation and autonomous self-healing when GPU VRAM spills > 90%."""
+    mgr, ollama_manager, _ = _build_mock_state_manager()
+
+    # Simulate 3 co-loaded models consuming 11,500 MB / 12,288 MB (> 93% VRAM)
+    ollama_manager.get_running_models = AsyncMock(
+        return_value=[
+            {"name": "llama3.2:3b", "size_vram_mb": 2150.0},
+            {"name": "qwen3.5:9b", "size_vram_mb": 6800.0},
+            {"name": "qwen3.5:2b", "size_vram_mb": 2550.0},
+        ]
+    )
+
+    raindrop = await mgr.evaluate_raindrop_health(auto_heal=True)
+    assert raindrop["auto_heal_executed_count"] == 2
+    assert ollama_manager.unload_model.await_count == 2
+    assert "logs" in raindrop["drops"]
+    assert "ai" in raindrop["drops"]
+    assert "infra" in raindrop["drops"]
+    assert "patch" in raindrop["drops"]
+    assert raindrop["drops"]["ai"]["llama3_2_3b_tok_s"] >= GOLDEN_BASELINES["llama3_2_3b_min_tok_s"]
+
+
+@pytest.mark.asyncio
+async def test_workspace_state_and_0700_morning_brief():
+    """Verify full workspace state payload across all 5 Lenses and 07:00 AM Morning Brief compilation."""
+    mgr, _, _ = _build_mock_state_manager()
+
+    brief = await mgr.compile_morning_brief(hours_back=24, generate_ai_synthesis=True)
+    assert brief["target_schedule"] == "07:00 AM Local"
+    assert "07:00 AM Brief" in brief["ai_executive_summary"]
+
+    state = await mgr.get_full_workspace_state(requested_mode="health", auto_heal=True)
+    assert state["active_mode"] == "health"
+    assert state["hud"]["raindrop_score_pct"] == 100.0
+    assert len(state["incident"]["top_attackers"]) == 1
+    assert state["incident"]["top_attackers"][0]["ip"] == "185.220.101.42"
+
+
+@pytest.mark.asyncio
+async def test_jarvis_pulse_daemon_single_cycle():
+    """Verify JarvisPulseDaemon executes Tier 1, Tier 2 SOAR sweep, and Tier 4 07:00 AM brief compilation."""
+    mgr, _, soar_engine = _build_mock_state_manager()
+    daemon = JarvisPulseDaemon(state_manager=mgr)
+    daemon.soar = soar_engine
+
+    report = await daemon.run_single_cycle(
+        run_soar_if_due=True,
+        run_hygiene_if_due=False,
+        force_morning_brief=True,
+    )
+    assert "tier1_fast_health_and_state" in report["tiers_executed"]
+    assert "tier2_perimeter_soar_sweep" in report["tiers_executed"]
+    assert "tier4_0700_morning_brief_compiler" in report["tiers_executed"]
+    assert report["soar_auto_blocked"] == 2
+
+
+def test_mcp_app_pane_html_resource():
+    """Verify the self-contained MCP App HTML resource and Antigravity entrypoint metadata."""
+    assert JARVIS_PANE_URI == "ui://jarvis/pane.html"
+    entrypoints = JARVIS_PANE_META["com.google.antigravity/ui"]["entrypoints"]
+    assert any(ep["type"] == "aux_pane" for ep in entrypoints)
+    assert any(ep["type"] == "global" for ep in entrypoints)
+
+    html = jarvis_dynamic_pane_html()
+    assert "Jarvis Dynamic Security Panes" in html
+    assert "ui/initialize" in html
+    assert "pond-canvas" in html

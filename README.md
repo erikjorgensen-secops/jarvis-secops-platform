@@ -5,7 +5,7 @@
 [![Proxmox VE](https://img.shields.io/badge/Proxmox_VE-Virtualization-E57000?style=for-the-badge&logo=proxmox&logoColor=white)](https://www.proxmox.com/)
 [![Ollama GPU](https://img.shields.io/badge/Ollama_GPU-Local_Inference-black?style=for-the-badge&logo=nvidia&logoColor=white)](https://ollama.ai/)
 [![Built in Antigravity](https://img.shields.io/badge/Built_in-Google_Antigravity-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://idx.dev/)
-[![Python Tests](https://img.shields.io/badge/Pytest-49_Passed_(100%25)-success?style=for-the-badge&logo=pytest&logoColor=white)](mcp-server/tests)
+[![Python Tests](https://img.shields.io/badge/Pytest-54_Passed_(100%25)-success?style=for-the-badge&logo=pytest&logoColor=white)](mcp-server/tests)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](LICENSE)
 
 An enterprise-grade, hybrid Security Operations (SecOps) platform that unifies perimeter firewall intelligence, endpoint telemetry, virtualization observability, threat intelligence & asset vulnerability management, and agentic AI incident triage into an air-gapped, zero-cloud architecture.
@@ -23,7 +23,8 @@ Built within **Google Antigravity** on **Elasticsearch 8.17**, **Logstash**, **K
 - **Threat Intelligence & Behavioral Scoring**: Multi-feed reputation engine combining external intelligence (AbuseIPDB, VirusTotal) with local SIEM behavioral risk heuristics (0–100 score, horizontal port scan breadth, critical service targeting, Sysmon correlation).
 - **Autonomous SecOps Incident Triage**: Hands-off perimeter triage workflow analyzing attack spikes, categorizing threat actor profiles, and generating actionable drop/ban recommendations via local `llama3.2:3b` at **111.5 tok/s**.
 - **Dedicated Local GPU Acceleration**: Hardware PCIe passthrough to a dedicated Ollama VM powering sub-second local LLM inference (**111.5 tok/s**, 513ms warm latency) with zero external API dependencies or cloud data egress.
-- **Agentic AI Flight Recorder & MCP Server**: A standards-compliant **FastMCP** server providing autonomous security agents direct tool access (21 tools) to the SIEM cluster while logging structured audit trails (`logs-ai.agent_tasks-default`) capturing reasoning tokens, throughput, and system health.
+- **Agentic AI Flight Recorder & MCP Server**: A standards-compliant **FastMCP** server providing autonomous security agents direct tool access (38 tools + `ui://jarvis/pane.html` MCP App) to the SIEM cluster while logging structured audit trails (`logs-ai.agent_tasks-default`) capturing reasoning tokens, throughput, and system health.
+- **EVE Photon Dynamic Security Panes & 24/7 Jarvis Pulse Daemon**: Unbundles traditional SIEM, SOAR, Vuln Management, Rule Engineering, and Pipeline Health consoles into a single translucent **Antigravity MCP App** (`open_jarvis_pane`) with 5 morphing Lenses, a Cyberpunk **Raindrop Baseline Pond** (Hybrid Pinned Golden + 7-Day Rolling Baseline with autonomous VRAM/TTL self-healing), and an always-on Proxmox service (`jarvis_pulse.py`) that compiles the 07:00 AM Morning Brief while workstations sleep.
 
 ---
 
@@ -81,7 +82,7 @@ flowchart TD
 | **Warm Inference Latency** | **513 ms** | Sub-second threat triage without cloud API hops |
 | **Reasoning Model Support** | Native thinking extraction | Captures chain-of-thought traces (`qwen3.5:9b`) without payload truncation |
 | **SIEM Storage Efficiency** | **Elasticsearch Index Lifecycle** | Automated single-node data streams with rollover policies |
-| **Test Suite Reliability** | **37 / 37 Passing (100%)** | Full unit test coverage across MCP tools, detection curation, threat intel, and AI harness |
+| **Test Suite Reliability** | **54 / 54 Passing (100%)** | Full unit test coverage across MCP tools, SOAR guardrails, Dynamic Panes, Raindrop self-healing, detection curation, threat intel, and AI harness |
 
 ---
 
@@ -132,10 +133,14 @@ The repository includes turnkey, self-contained Kibana 8.17 dashboard exports in
 
 ## 🛠️ FastMCP Server Tools Catalog
 
-The **Jarvis FastMCP Server** (`mcp-server/`) exposes 21 enterprise tools to connected AI assistants:
+The **Jarvis FastMCP Server** (`mcp-server/`) exposes **38 enterprise tools** and the **`ui://jarvis/pane.html` MCP App** to connected AI assistants:
 
 | Category | Tool Name | Description |
 | :--- | :--- | :--- |
+| **Dynamic Panes & Pulse** | `open_jarvis_pane` | Opens or morphs the translucent Jarvis Dynamic Security Sidecar Pane (`ui://jarvis/pane.html`) across 5 Lenses (`morning`, `incident`, `engineering`, `posture`, `health`). |
+| | `get_jarvis_workspace_state` | Fetches unified workspace telemetry across all 5 Lenses, Pinned HUD, and Raindrop Baseline. |
+| | `evaluate_raindrop_baseline` | Evaluates Lens 5 (The Raindrop Pond): compares Log Pipeline, Ollama GPU Baseline, Proxmox/ZFS, and Stack Patching against Hybrid Golden + 7d Rolling Baselines with Night-Mode Guard & Self-Healing. |
+| | `compile_jarvis_morning_brief` | Compiles and indexes the 07:00 AM Morning Brief (scheduled at 06:45 AM on the SIEM node) with local Ollama synthesis. |
 | **SIEM & Threat Intel** | `get_cluster_health` | Checks Elastic cluster status, shard health, and top 15 indices. |
 | | `search_security_events` | Flexible Lucene query search across any ECS data stream with time bounds. |
 | | `triage_unifi_firewall` | Aggregates perimeter drop spikes, top attacker IPs, targeted ports, and rules. |
@@ -301,13 +306,17 @@ tests/test_threat_intel.py ...........                                   [100%]
 │   │   ├── client.py           # Async Elasticsearch client manager
 │   │   ├── detection_rules.py  # 3-stage Elastic detection rule curation & dry-run engine
 │   │   ├── identity_osint.py   # Personal identity, infostealer & breach OSINT monitor
+│   │   ├── jarvis_pulse.py     # 24/7 Proxmox background daemon (60s/15m/6h/06:45 AM loops)
 │   │   ├── ollama.py           # Async Ollama client manager
 │   │   ├── proxmox.py          # Async Proxmox VE REST client manager
-│   │   ├── server.py           # 26 registered FastMCP tools
+│   │   ├── server.py           # 38 registered FastMCP tools + ui://jarvis/pane.html MCP App
+│   │   ├── soar_engine.py      # Hybrid deterministic + agentic SOAR engine with zero-lockout guardrails
 │   │   ├── threat_feeds.py     # Bulk IOC + 40+ CTI RSS ingestor & 90-day retro SIEM hunter
 │   │   ├── threat_intel.py     # Multi-feed threat intel & behavioral risk engine
-│   │   └── vuln_scanner.py     # Asset-to-CVE & CISA KEV vulnerability correlator
-│   ├── tests/                  # Pytest automated test suite (44 unit tests)
+│   │   ├── ui/pane.html        # Self-contained EVE Photon translucent MCP App UI & Raindrop Pond
+│   │   ├── vuln_scanner.py     # Asset-to-CVE & CISA KEV vulnerability correlator
+│   │   └── workspace_state.py  # Dynamic workspace state, Raindrop baseline & auto-healing engine
+│   ├── tests/                  # Pytest automated test suite (54 unit tests)
 │   ├── Dockerfile              # Containerized MCP server
 │   └── pyproject.toml          # Project dependencies and tool settings
 ├── scripts/                    # Live verification, rule curation & SecOps runners

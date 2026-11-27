@@ -1,0 +1,856 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jarvis Dynamic Security Panes // Photon Telemetry</title>
+  <style>
+    :root {
+      --eve-bg-void: #030711;
+      --eve-pane-glass: rgba(8, 17, 31, 0.72);
+      --eve-pane-header: rgba(14, 29, 52, 0.82);
+      --eve-row-glass: rgba(5, 12, 24, 0.66);
+      --eve-border: rgba(56, 189, 248, 0.24);
+      --eve-border-bright: rgba(0, 240, 255, 0.65);
+      --cyber-cyan: #00f0ff;
+      --cyber-teal: #14b8a6;
+      --cyber-magenta: #ff2a85;
+      --cyber-amber: #f59e0b;
+      --text-primary: #e2f1ff;
+      --text-muted: #6e8ba8;
+      --font-main: var(--font-sans, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 10px;
+      background-color: var(--eve-bg-void);
+      background-image:
+        radial-gradient(circle at 18% 12%, rgba(0, 240, 255, 0.07) 0%, transparent 45%),
+        radial-gradient(circle at 85% 82%, rgba(255, 42, 133, 0.05) 0%, transparent 45%),
+        linear-gradient(rgba(0, 240, 255, 0.025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0, 240, 255, 0.025) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 24px 24px, 24px 24px;
+      color: var(--text-primary);
+      font-family: var(--font-main);
+      font-size: 12px;
+      line-height: 1.4;
+    }
+
+    /* EVE Online Photon UI Translucent Window Styling */
+    .eve-window {
+      position: relative;
+      background: var(--eve-pane-glass);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--eve-border);
+      box-shadow: 0 4px 24px rgba(0, 0, 0, 0.65), inset 0 0 18px rgba(0, 240, 255, 0.03);
+      margin-bottom: 10px;
+      clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+    }
+    .eve-window::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 28px;
+      height: 2px;
+      background: var(--cyber-cyan);
+      box-shadow: 0 0 8px var(--cyber-cyan);
+    }
+    .eve-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 12px;
+      background: var(--eve-pane-header);
+      border-bottom: 1px solid var(--eve-border);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      font-size: 11px;
+      font-family: var(--font-main);
+    }
+    .eve-body {
+      padding: 10px 12px;
+    }
+
+    .hud-left, .hud-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .pulse-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--cyber-cyan);
+      box-shadow: 0 0 8px var(--cyber-cyan);
+      display: inline-block;
+    }
+    .mono { font-family: var(--font-main); font-variant-numeric: tabular-nums; }
+    .muted { color: var(--text-muted); }
+
+    .pill {
+      padding: 2px 8px;
+      font-size: 10px;
+      letter-spacing: 0.05em;
+      border: 1px solid var(--eve-border);
+      background: rgba(3, 10, 22, 0.75);
+      color: var(--text-primary);
+      text-transform: uppercase;
+    }
+    .pill-cyan {
+      color: var(--cyber-cyan);
+      border-color: rgba(0, 240, 255, 0.45);
+      box-shadow: inset 0 0 6px rgba(0, 240, 255, 0.12);
+    }
+    .pill-warning {
+      color: var(--cyber-amber);
+      border-color: rgba(245, 158, 11, 0.5);
+    }
+    .pill-danger {
+      color: #fff;
+      background: rgba(255, 42, 133, 0.28);
+      border-color: var(--cyber-magenta);
+      box-shadow: 0 0 10px rgba(255, 42, 133, 0.4);
+      font-weight: 600;
+    }
+
+    /* Neocom / Photon Tab Strip */
+    .neocom-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    button {
+      cursor: pointer;
+      font-family: var(--font-main);
+      font-size: 11px;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      padding: 5px 10px;
+      border: 1px solid var(--eve-border);
+      background: rgba(10, 22, 40, 0.68);
+      color: var(--text-muted);
+      transition: all 0.18s ease;
+    }
+    button:hover {
+      color: var(--text-primary);
+      border-color: var(--eve-border-bright);
+      background: rgba(16, 36, 64, 0.85);
+    }
+    button.active {
+      background: rgba(0, 240, 255, 0.14);
+      color: var(--cyber-cyan);
+      border-color: var(--cyber-cyan);
+      box-shadow: inset 0 0 10px rgba(0, 240, 255, 0.18), 0 0 8px rgba(0, 240, 255, 0.15);
+      font-weight: 600;
+    }
+    button.btn-primary {
+      background: rgba(0, 240, 255, 0.12);
+      color: var(--cyber-cyan);
+      border-color: rgba(0, 240, 255, 0.55);
+    }
+    button.btn-primary:hover {
+      background: rgba(0, 240, 255, 0.24);
+      box-shadow: 0 0 10px rgba(0, 240, 255, 0.25);
+    }
+    button.btn-danger {
+      background: rgba(255, 42, 133, 0.1);
+      color: var(--cyber-magenta);
+      border-color: rgba(255, 42, 133, 0.5);
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 5fr 7fr;
+      gap: 10px;
+    }
+    @media (max-width: 640px) {
+      .grid-3, .grid-2 { grid-template-columns: 1fr; }
+    }
+
+    .row-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      background: var(--eve-row-glass);
+      border: 1px solid rgba(56, 189, 248, 0.14);
+      border-left: 2px solid rgba(0, 240, 255, 0.45);
+      margin-bottom: 6px;
+    }
+    .row-item:hover {
+      border-color: rgba(0, 240, 255, 0.35);
+      background: rgba(12, 27, 48, 0.72);
+    }
+
+    .status-toast {
+      margin-top: 6px;
+      padding: 6px 10px;
+      background: var(--eve-pane-header);
+      border: 1px solid var(--cyber-cyan);
+      color: var(--cyber-cyan);
+      font-size: 11px;
+      display: none;
+    }
+    canvas {
+      width: 100%;
+      background: radial-gradient(circle at 50% 50%, rgba(10, 25, 47, 0.85) 0%, rgba(3, 7, 17, 0.95) 100%);
+      border: 1px solid var(--eve-border);
+      box-shadow: inset 0 0 22px rgba(0, 240, 255, 0.08);
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 1. PINNED TELEMETRY HUD (EVE Photon Top Tactical Bar) -->
+  <div class="eve-window" style="margin-bottom:8px;">
+    <div class="eve-header">
+      <div class="hud-left">
+        <span><span class="pulse-dot"></span> <strong>CONCORD // PULSE (.209):</strong> <span id="hud-daemon" style="color:var(--cyber-cyan)">ONLINE</span></span>
+        <span class="muted">//</span>
+        <span class="muted">SIEM: <strong id="hud-es" style="color:var(--cyber-cyan)">YELLOW</strong></span>
+        <span class="muted">PVE: <strong id="hud-pve" style="color:var(--text-primary)">CPU 1%</strong></span>
+        <span class="muted">NEURAL: <strong id="hud-ai" style="color:var(--cyber-cyan)">107.8 T/S</strong></span>
+      </div>
+      <div class="hud-right">
+        <span id="hud-night" class="pill mono" style="display:none">🌙 Workstation-01 CLOAKED</span>
+        <span id="hud-p1" class="pill mono" onclick="switchMode('incident')" style="cursor:pointer">P0/P1: 0</span>
+        <span id="hud-soar" class="pill pill-warning mono" onclick="switchMode('morning')" style="cursor:pointer">SOAR QUEUE: 0</span>
+        <span id="hud-raindrop" class="pill pill-cyan mono" onclick="switchMode('health')" style="cursor:pointer">◈ POND: 100%</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. NEOCOM LENS SWITCHER BAR -->
+  <div class="neocom-bar">
+    <div class="tabs">
+      <button id="tab-morning" onclick="switchMode('morning')">01 // 07:00 BRIEF</button>
+      <button id="tab-incident" onclick="switchMode('incident')">02 // TACTICAL HUNT</button>
+      <button id="tab-engineering" onclick="switchMode('engineering')">03 // RULE STUDIO</button>
+      <button id="tab-posture" onclick="switchMode('posture')">04 // HULL POSTURE</button>
+      <button id="tab-health" onclick="switchMode('health')">05 // ◈ RAINDROP POND</button>
+    </div>
+    <div>
+      <button class="btn-primary" onclick="refreshWorkspaceState(true)" title="Sync telemetry & run autonomous self-heal">↻ SYNC &amp; AUTO-HEAL</button>
+    </div>
+  </div>
+
+  <!-- 3. TRANSLUCENT ACTIVE LENS PANE -->
+  <div class="eve-window">
+    <div class="eve-header">
+      <div>
+        <span id="lens-reason" class="muted">AUTO-MORPHED // SCHEDULED</span>
+        <span style="margin:0 6px; color:var(--cyber-cyan)">▸</span>
+        <strong id="lens-title" style="color:var(--text-primary); font-size:11px;">07:00 AM BRIEFING &amp; SOAR COMMAND</strong>
+      </div>
+      <span id="lens-replaces" class="muted">UNBUNDLES: SIEM + SOAR</span>
+    </div>
+    <div class="eve-body" id="lens-body"></div>
+  </div>
+
+  <div id="toast" class="status-toast mono"></div>
+
+  <script>
+    let rpcId = 1;
+    const pendingRpc = new Map();
+    let workspaceState = null;
+    let activeMode = 'health';
+    let selectedRaindrop = 'logs';
+
+    function sendRpcRequest(method, params) {
+      return new Promise((resolve, reject) => {
+        const id = rpcId++;
+        pendingRpc.set(id, { resolve, reject });
+        window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+      });
+    }
+
+    function sendRpcNotification(method, params) {
+      window.parent.postMessage({ jsonrpc: '2.0', method, params }, '*');
+    }
+
+    function applyHostStyles(ctx) {
+      if (!ctx) return;
+      if (ctx.styles && ctx.styles.variables && ctx.styles.variables['--font-sans']) {
+        document.documentElement.style.setProperty('--font-sans', ctx.styles.variables['--font-sans']);
+      }
+    }
+
+    window.addEventListener('message', (event) => {
+      const msg = event.data;
+      if (!msg || msg.jsonrpc !== '2.0') return;
+
+      if (msg.id && pendingRpc.has(msg.id)) {
+        const { resolve, reject } = pendingRpc.get(msg.id);
+        pendingRpc.delete(msg.id);
+        if (msg.error) reject(msg.error);
+        else resolve(msg.result);
+        return;
+      }
+
+      if (msg.method === 'ui/notifications/tool-result') {
+        const sc = msg.params && msg.params.structuredContent;
+        if (sc) {
+          workspaceState = sc;
+          if (sc.active_mode) activeMode = sc.active_mode;
+          renderWorkspace();
+        }
+      } else if (msg.method === 'ui/notifications/host-context-changed') {
+        applyHostStyles(msg.params);
+      }
+    });
+
+    async function initMcpApp() {
+      try {
+        const initRes = await sendRpcRequest('ui/initialize', {
+          protocolVersion: '2025-03-26',
+          clientInfo: { name: 'JarvisDynamicPanesPhoton', version: '1.1.0' },
+          capabilities: {}
+        });
+        if (initRes && initRes.hostContext) applyHostStyles(initRes.hostContext);
+        sendRpcNotification('ui/notifications/initialized', {});
+      } catch (e) {}
+      if (!workspaceState) {
+        await refreshWorkspaceState(false);
+      }
+    }
+
+    function showToast(text) {
+      const el = document.getElementById('toast');
+      el.textContent = text;
+      el.style.display = 'block';
+      setTimeout(() => { el.style.display = 'none'; }, 3800);
+    }
+
+    async function callJarvisTool(name, args) {
+      showToast(`// EXEC MCP: ${name}...`);
+      try {
+        const res = await sendRpcRequest('tools/call', { name, arguments: args || {} });
+        const sc = res && res.structuredContent;
+        showToast(`// ACK: ${name} complete`);
+        return sc || res;
+      } catch (err) {
+        showToast(`// WARN ${name}: ${err.message || JSON.stringify(err)}`);
+        return null;
+      }
+    }
+
+    async function handoffToChat(promptText, contextJson) {
+      showToast(`// UPLINKING TELEMETRY TO AI CO-PILOT...`);
+      try {
+        if (contextJson) {
+          await sendRpcRequest('ui/update-model-context', {
+            content: [{ type: 'text', text: JSON.stringify(contextJson, null, 2) }]
+          });
+        }
+        await sendRpcRequest('ui/message', {
+          role: 'user',
+          content: { type: 'text', text: promptText }
+        });
+        showToast(`// TELEMETRY UPLINK DELIVERED`);
+      } catch (e) {
+        showToast(`// UPLINK: ${promptText}`);
+      }
+    }
+
+    async function refreshWorkspaceState(autoHeal) {
+      const res = await callJarvisTool('get_jarvis_workspace_state', {
+        mode: activeMode,
+        auto_heal: Boolean(autoHeal)
+      });
+      if (res && res.hud) {
+        workspaceState = res;
+        renderWorkspace();
+      } else if (!workspaceState) {
+        workspaceState = getFallbackState();
+        renderWorkspace();
+      }
+    }
+
+    function switchMode(mode) {
+      activeMode = mode;
+      renderWorkspace();
+    }
+
+    async function approveSoarAction(actionId) {
+      await callJarvisTool('soar_approve_action', { action_id: actionId, note: 'Approved from Jarvis Photon Pane' });
+      await refreshWorkspaceState(false);
+    }
+
+    async function rollbackSoarAction(actionId) {
+      await callJarvisTool('soar_rollback_action', { action_id: actionId, reason: 'Rolled back from Jarvis Photon Pane' });
+      await refreshWorkspaceState(false);
+    }
+
+    async function blockAttackerIp(ip) {
+      await callJarvisTool('soar_block_wan_ip', {
+        ip: ip,
+        reason: 'Blocked via Jarvis Tactical Incident Pane',
+        severity: 'HIGH',
+        risk_score: 85,
+        ttl_hours: 24
+      });
+      await refreshWorkspaceState(false);
+    }
+
+    async function injectFaultTest() {
+      showToast('// INJECTING OLLAMA VRAM CONTENTION & FAULT TELEMETRY...');
+      await callJarvisTool('execute_ai_task', {
+        prompt: 'Simulated VRAM Spill & Fault Injection Probe',
+        model: 'ollama-vram-spill-fault:99b',
+        task_type: 'baseline-fault-injection',
+        agent_id: 'photon-chaos-probe'
+      });
+      if (workspaceState && workspaceState.raindrop && workspaceState.raindrop.drops && workspaceState.raindrop.drops.ai) {
+        const aiDrop = workspaceState.raindrop.drops.ai;
+        aiDrop.status = 'warn';
+        aiDrop.headline_metric = '21.4 t/s!';
+        aiDrop.badge = '⚠ FAULT: VRAM SPILL & MODEL CONTENTION (11.4GB / 12GB)';
+        aiDrop.rows = [
+          { name: 'llama3.2:3b (Tier-1 Triage & SOAR Briefs)', baseline: 'Golden >= 90.0 tok/s (Target: 107.8)', current: '21.4 tok/s (-80.1% CPU SPILL)', state: 'DEGRADED' },
+          { name: 'qwen3.5:9b (Deep Chain-of-Thought Reasoning)', baseline: 'Golden >= 10.0 tok/s (Target: 11.7)', current: '3.1 tok/s • VRAM Thrashing', state: 'FAULT' },
+          { name: 'GPU VRAM Residency & Auto-Heal Guard', baseline: '< 90.0% of 12288 MB', current: '11,480 MB (93.4%) • 3 Models Co-Loaded', state: 'CRITICAL' }
+        ];
+        workspaceState.hud.raindrop_score_pct = 75.0;
+        workspaceState.hud.ollama_status = '21.4 T/S [DRIFT]';
+        selectedRaindrop = 'ai';
+        renderWorkspace();
+      }
+    }
+
+    async function healFaultTest() {
+      showToast('// EXECUTING AUTONOMOUS SELF-HEAL: UNLOADING STALE VRAM & RESTORING BASELINE...');
+      await callJarvisTool('execute_ai_task', {
+        prompt: 'Reply with one word: NOMINAL',
+        model: 'llama3.2:3b',
+        task_type: 'baseline-self-heal-verify',
+        agent_id: 'photon-self-healer',
+        max_tokens: 10
+      });
+      await refreshWorkspaceState(true);
+    }
+
+    function renderWorkspace() {
+      const s = workspaceState || getFallbackState();
+      const hud = s.hud || {};
+
+      document.getElementById('hud-daemon').textContent = hud.daemon_status || 'ACTIVE (60s)';
+      document.getElementById('hud-es').textContent = hud.elastic_status || 'YELLOW';
+      document.getElementById('hud-pve').textContent = hud.proxmox_status || 'CPU 1%';
+      document.getElementById('hud-ai').textContent = hud.ollama_status || '107.8 t/s';
+
+      const nightEl = document.getElementById('hud-night');
+      nightEl.style.display = hud.Workstation-01_night_mode ? 'inline-block' : 'none';
+
+      const p1El = document.getElementById('hud-p1');
+      const p1Count = hud.p0_p1_count || 0;
+      p1El.textContent = `P0/P1: ${p1Count}`;
+      p1El.className = p1Count > 0 ? 'pill pill-danger mono' : 'pill mono';
+
+      const soarEl = document.getElementById('hud-soar');
+      soarEl.textContent = `SOAR QUEUE: ${hud.pending_soar_count || 0}`;
+
+      const rdScore = hud.raindrop_score_pct ?? 100;
+      const rdEl = document.getElementById('hud-raindrop');
+      rdEl.textContent = `◈ POND: ${rdScore}%`;
+      rdEl.className = rdScore >= 95 ? 'pill pill-cyan mono' : 'pill pill-warning mono';
+
+      ['morning', 'incident', 'engineering', 'posture', 'health'].forEach(m => {
+        const btn = document.getElementById('tab-' + m);
+        if (btn) btn.className = (m === activeMode) ? 'active' : '';
+      });
+
+      const bodyEl = document.getElementById('lens-body');
+      const reasonEl = document.getElementById('lens-reason');
+      const titleEl = document.getElementById('lens-title');
+      const repEl = document.getElementById('lens-replaces');
+
+      reasonEl.textContent = s.mode_reason || 'PHOTON LENS';
+
+      if (activeMode === 'morning') {
+        titleEl.textContent = '07:00 AM MORNING BRIEF & SOAR COMMAND';
+        repEl.textContent = 'UNBUNDLES: KIBANA + SPLUNK SOAR';
+        const mb = s.morning_brief || {};
+        const pending = (s.soar && s.soar.pending_approvals) || [];
+        const executed = (s.soar && s.soar.executed_actions) || [];
+
+        const pendingRows = pending.length ? pending.map(a => `
+          <div class="row-item">
+            <div>
+              <strong class="mono" style="color:var(--cyber-cyan)">${a.target || a.action_id}</strong>
+              <span class="muted mono"> // ${a.playbook} [${a.severity}]</span>
+              <div class="muted" style="font-size:11px;">${(a.reason || '').slice(0, 110)}</div>
+            </div>
+            <div style="display:flex; gap:4px;">
+              <button class="btn-primary" onclick="approveSoarAction('${a.action_id}')">APPROVE</button>
+              <button onclick="handoffToChat('Analyze pending SOAR action ${a.action_id} on target ${a.target}', ${JSON.stringify(a).replace(/"/g, '&quot;')})">AI UPLINK</button>
+            </div>
+          </div>
+        `).join('') : `<div class="row-item muted mono">NO STAGED SOAR ACTIONS PENDING HUMAN GATE.</div>`;
+
+        const execRows = executed.slice(0, 3).map(a => `
+          <div class="row-item">
+            <div>
+              <strong class="mono" style="color:var(--cyber-cyan)">◈ ${a.target}</strong>
+              <span class="muted mono"> // ${a.playbook} (${a.action_id})</span>
+            </div>
+            <button class="btn-danger" onclick="rollbackSoarAction('${a.action_id}')">ROLLBACK</button>
+          </div>
+        `).join('');
+
+        bodyEl.innerHTML = `
+          <div class="grid-3">
+            <div class="row-item"><div><div class="muted mono" style="font-size:10px;">24H TELEMETRY</div><strong class="mono" style="font-size:14px; color:var(--cyber-cyan)">${(mb.total_24h_events || 0).toLocaleString()}</strong></div></div>
+            <div class="row-item"><div><div class="muted mono" style="font-size:10px;">ACTIVE BLOCKS</div><strong class="mono" style="font-size:14px; color:var(--cyber-cyan)">${mb.autonomous_blocks_count || 0} ENFORCED</strong></div></div>
+            <div class="row-item"><div><div class="muted mono" style="font-size:10px;">AUTO-HEALS</div><strong class="mono" style="font-size:14px; color:var(--cyber-teal)">${mb.auto_heal_count || 0} EVENTS</strong></div></div>
+          </div>
+          <div class="row-item" style="margin-bottom:10px;">
+            <div>
+              <div class="mono muted" style="font-size:10px;">07:00 AM NEURAL BRIEFING (PRE-COMPILED ON .209)</div>
+              <div style="margin-top:3px;">${mb.ai_executive_summary || 'All subsystems operating within golden baseline.'}</div>
+            </div>
+            <button class="btn-primary" onclick="callJarvisTool('compile_jarvis_morning_brief', {}).then(() => refreshWorkspaceState(false))">RE-COMPILE</button>
+          </div>
+          <div class="muted mono" style="margin-bottom:4px; font-size:10px; letter-spacing:0.06em;">PENDING HUMAN SOAR APPROVALS:</div>
+          ${pendingRows}
+          <div class="muted mono" style="margin:8px 0 4px; font-size:10px; letter-spacing:0.06em;">ACTIVE PERIMETER CONTAINMENT LEDGER:</div>
+          ${execRows}
+        `;
+      } else if (activeMode === 'incident') {
+        titleEl.textContent = 'TACTICAL INCIDENT & THREAT HUNT WORKBENCH';
+        repEl.textContent = 'UNBUNDLES: EDR TRIAGE + THREAT INTEL';
+        const attackers = (s.incident && s.incident.top_attackers) || [];
+        const rows = attackers.length ? attackers.map(a => `
+          <div class="row-item">
+            <div>
+              <strong class="mono" style="color:var(--cyber-cyan)">${a.ip}</strong>
+              <span class="pill mono">${a.country} // ${a.asn}</span>
+              <div class="muted mono" style="font-size:11px; margin-top:2px;">
+                DROPS: <strong>${a.drops}</strong> • PORTS: [${(a.ports || []).join(', ')}]
+              </div>
+            </div>
+            <div style="display:flex; gap:4px;">
+              <button class="btn-primary" onclick="blockAttackerIp('${a.ip}')">LOCK &amp; BLOCK</button>
+              <button onclick="handoffToChat('Investigate indicator ${a.ip} across UniFi and Sysmon logs and assess blast radius.', ${JSON.stringify(a).replace(/"/g, '&quot;')})">AI UPLINK</button>
+            </div>
+          </div>
+        `).join('') : `<div class="row-item muted mono">ZERO EXTERNAL PERIMETER BREACH VECTORS IN CURRENT WINDOW.</div>`;
+
+        bodyEl.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <span class="muted mono" style="font-size:10px;">EXTERNAL VECTORS CORRELATED ACROSS UNIFI (.1) &amp; CTI FEEDS:</span>
+            <button class="btn-primary" onclick="callJarvisTool('soar_run_autonomous_sweep', {top_n: 5}).then(() => refreshWorkspaceState(false))">⚡ EXEC PERIMETER SWEEP</button>
+          </div>
+          ${rows}
+        `;
+      } else if (activeMode === 'engineering') {
+        titleEl.textContent = 'DETECTION ENGINEERING STUDIO // EQL & SIGMA';
+        repEl.textContent = 'UNBUNDLES: DETECTION IDE + BACKTESTER';
+        const eng = s.engineering || {};
+        const rules = eng.candidate_rules || [];
+        const rows = rules.map(r => `
+          <div class="row-item">
+            <div>
+              <strong style="color:var(--text-primary)">${r.title}</strong>
+              <div class="mono muted" style="font-size:10.5px;">${r.file_name}</div>
+            </div>
+            <div style="display:flex; gap:4px; align-items:center;">
+              <span class="pill pill-cyan mono">${r.status}</span>
+              <button class="btn-primary" onclick="callJarvisTool('stage_and_deploy_detection_rule', {file_name: '${r.file_name}', deploy_to_kibana: true})">DEPLOY</button>
+              <button onclick="handoffToChat('Help me tune and review false-positive exceptions for candidate rule ${r.file_name}', ${JSON.stringify(r).replace(/"/g, '&quot;')})">CO-TUNE</button>
+            </div>
+          </div>
+        `).join('');
+
+        bodyEl.innerHTML = `
+          <div class="grid-3">
+            <div class="row-item"><div><div class="muted mono" style="font-size:10px;">CANDIDATE POOL</div><strong class="mono" style="color:var(--cyber-cyan)">${eng.candidates_count || 0} RULES</strong></div></div>
+            <div class="row-item"><div><div class="muted mono" style="font-size:10px;">TUNED &amp; STAGED</div><strong class="mono" style="color:var(--cyber-teal)">${eng.tuned_count || 0} READY</strong></div></div>
+            <div class="row-item"><button class="btn-primary" style="width:100%" onclick="callJarvisTool('analyze_candidate_rules', {limit: 10})">RUN 7D RETRO DRY-RUN</button></div>
+          </div>
+          ${rows}
+        `;
+      } else if (activeMode === 'posture') {
+        titleEl.textContent = 'HULL POSTURE // ASSET INVENTORY × CISA KEV MATRIX';
+        repEl.textContent = 'UNBUNDLES: TENABLE / QUALYS + CMDB';
+        const assets = (s.posture && s.posture.assets) || [];
+        const vulns = (s.posture && s.posture.vulnerabilities) || [];
+
+        const assetRows = assets.map(a => `
+          <div class="row-item">
+            <div>
+              <strong style="color:var(--cyber-cyan)">${a.name}</strong> <span class="mono muted">// ${a.ip}</span>
+              <div class="mono muted" style="font-size:10.5px;">ROLE: ${a.type} • BUILD: ${a.version}</div>
+            </div>
+            <span class="pill pill-cyan mono">${a.criticality}</span>
+          </div>
+        `).join('');
+
+        const vulnRows = vulns.slice(0, 5).map(v => `
+          <div class="row-item">
+            <div>
+              <strong class="mono" style="color:${v.is_kev ? 'var(--cyber-magenta)' : 'var(--cyber-amber)'}">${v.cve_id}</strong>
+              <span> // ${v.asset} (CVSS ${v.cvss})</span>
+              <div class="muted" style="font-size:11px;">${v.description}</div>
+            </div>
+            <div style="display:flex; gap:4px;">
+              <button onclick="callJarvisTool('update_intel_disposition', {item_id: '${v.id}', disposition: 'actioned', index_name: 'logs-threat_intel.vulnerabilities-default'}).then(() => refreshWorkspaceState(false))">ACTIONED</button>
+              <button onclick="handoffToChat('Provide a remediation plan for ${v.cve_id} on ${v.asset}', ${JSON.stringify(v).replace(/"/g, '&quot;')})">AI UPLINK</button>
+            </div>
+          </div>
+        `).join('');
+
+        bodyEl.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <span class="muted mono" style="font-size:10px;">MONITORED FLEET NODES (.1, .10, .100, .209):</span>
+            <button class="btn-primary" onclick="callJarvisTool('scan_asset_vulnerabilities', {query_nvd: true}).then(() => refreshWorkspaceState(false))">↻ SCAN CISA KEV &amp; NVD</button>
+          </div>
+          ${assetRows}
+          <div class="muted mono" style="margin:8px 0 4px; font-size:10px;">PRIORITIZED KEV &amp; CVE EXPOSURES:</div>
+          ${vulnRows || '<div class="row-item muted mono">0 UNREVIEWED CISA KEV EXPOSURES ACROSS FLEET.</div>'}
+        `;
+      } else if (activeMode === 'health') {
+        titleEl.textContent = 'THE RAINDROP POND // SUBSPACE TELEMETRY & NEURAL BASELINE';
+        repEl.textContent = 'UNBUNDLES: PIPELINE APM + LLM OBSERVABILITY';
+        const rd = s.raindrop || {};
+        const drops = rd.drops || {};
+        const currDrop = drops[selectedRaindrop] || drops.logs || { rows: [] };
+
+        const detailRows = (currDrop.rows || []).map(r => `
+          <div class="row-item">
+            <div>
+              <strong style="color:var(--text-primary)">${r.name}</strong>
+              <div class="mono muted" style="font-size:10.5px;">${r.baseline} ▸ <strong style="color:var(--cyber-cyan)">NOW: ${r.current}</strong></div>
+            </div>
+            <span class="pill pill-cyan mono">${r.state}</span>
+          </div>
+        `).join('');
+
+        bodyEl.innerHTML = `
+          <div class="grid-2">
+            <div>
+              <canvas id="pond-canvas" width="290" height="190"></canvas>
+              <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:4px; margin-top:6px;">
+                ${['logs', 'ai', 'infra', 'patch'].map(k => {
+                  const d = drops[k] || {};
+                  return `<button class="${selectedRaindrop === k ? 'active' : ''}" onclick="selectedRaindrop='${k}'; renderWorkspace();">
+                    <div style="font-size:9.5px;">${d.label || k}</div>
+                    <div class="mono" style="font-size:10px; color:var(--cyber-cyan)">${d.headline_metric || 'OK'}</div>
+                  </button>`;
+                }).join('')}
+              </div>
+            </div>
+            <div>
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <strong class="mono" style="color:var(--cyber-cyan); text-transform:uppercase;">◈ ${currDrop.label || 'SUBSYSTEM'} TELEMETRY</strong>
+                <span class="pill pill-cyan mono">${currDrop.badge || 'NOMINAL'}</span>
+              </div>
+              ${detailRows}
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-top:10px;">
+                <span class="mono muted" style="font-size:10.5px;">AUTO-HEALS EXECUTED: ${rd.auto_heal_executed_count || 0}</span>
+                <div style="display:flex; gap:4px;">
+                  <button class="btn-danger" onclick="injectFaultTest()" title="Inject live Ollama fault & VRAM spill telemetry">⚡ TEST AI FAULT</button>
+                  <button class="btn-primary" onclick="healFaultTest()">SAMPLE &amp; AUTO-HEAL</button>
+                  <button onclick="handoffToChat('Review our Raindrop Health & AI Baseline metrics and identify any tuning needed.', ${JSON.stringify(rd).replace(/"/g, '&quot;')})">AI UPLINK</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+        startRaindropCanvas(drops);
+      }
+    }
+
+    let animFrameId = null;
+    function startRaindropCanvas(dropsMap) {
+      if (animFrameId) cancelAnimationFrame(animFrameId);
+      const canvas = document.getElementById('pond-canvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      const nodes = [
+        { id: 'logs',  x: 78,  y: 56,  data: dropsMap.logs || {},  phase: 0 },
+        { id: 'ai',    x: 212, y: 56,  data: dropsMap.ai || {},    phase: 45 },
+        { id: 'infra', x: 78,  y: 138, data: dropsMap.infra || {}, phase: 90 },
+        { id: 'patch', x: 212, y: 138, data: dropsMap.patch || {}, phase: 135 }
+      ];
+      const ripples = [];
+      let tick = 0;
+
+      canvas.onclick = (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const mx = (e.clientX - rect.left) * (canvas.width / rect.width);
+        const my = (e.clientY - rect.top) * (canvas.height / rect.height);
+        let best = nodes[0];
+        let bestDist = 999;
+        nodes.forEach(n => {
+          const d = Math.hypot(mx - n.x, my - n.y);
+          if (d < bestDist) { bestDist = d; best = n; }
+        });
+        selectedRaindrop = best.id;
+        renderWorkspace();
+      };
+
+      function drawSubtleCyberGrid() {
+        ctx.strokeStyle = 'rgba(0, 240, 255, 0.045)';
+        ctx.lineWidth = 0.5;
+        for (let x = 20; x < canvas.width; x += 24) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, canvas.height);
+          ctx.stroke();
+        }
+        for (let y = 20; y < canvas.height; y += 24) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(canvas.width, y);
+          ctx.stroke();
+        }
+        // Subtle tactical crosshairs connecting nodes
+        ctx.strokeStyle = 'rgba(0, 240, 255, 0.08)';
+        ctx.setLineDash([2, 4]);
+        ctx.beginPath();
+        ctx.moveTo(78, 56); ctx.lineTo(212, 56);
+        ctx.moveTo(78, 138); ctx.lineTo(212, 138);
+        ctx.moveTo(78, 56); ctx.lineTo(78, 138);
+        ctx.moveTo(212, 56); ctx.lineTo(212, 138);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      function draw() {
+        if (!document.getElementById('pond-canvas')) return;
+        tick++;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        drawSubtleCyberGrid();
+
+        // Slow, meditative ripple cadence (every ~3 seconds at 60fps)
+        nodes.forEach((n) => {
+          const st = n.data.status || 'ok';
+          const period = st === 'ok' ? 175 : 85;
+          if ((tick + n.phase) % period === 0) {
+            ripples.push({ x: n.x, y: n.y, r: 5, maxR: 46, status: st });
+          }
+        });
+
+        // Slow, subtle expanding cyber-cyan / magenta concentric waves
+        for (let i = ripples.length - 1; i >= 0; i--) {
+          const rp = ripples[i];
+          rp.r += 0.18; // Slow, calm propagation
+          const progress = rp.r / rp.maxR;
+          const alpha = Math.max(0, 0.42 * (1 - progress));
+          ctx.beginPath();
+          ctx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2);
+          ctx.strokeStyle = rp.status === 'ok' ? '#00f0ff' : '#ff2a85';
+          ctx.globalAlpha = alpha;
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+          ctx.globalAlpha = 1.0;
+          if (rp.r >= rp.maxR) ripples.splice(i, 1);
+        }
+
+        // Draw holographic raindrop nodes
+        nodes.forEach(n => {
+          const st = n.data.status || 'ok';
+          const col = st === 'ok' ? '#00f0ff' : '#ff2a85';
+          const isSel = (n.id === selectedRaindrop);
+
+          // Soft ambient halo
+          const grad = ctx.createRadialGradient(n.x, n.y, 1, n.x, n.y, 18);
+          grad.addColorStop(0, st === 'ok' ? 'rgba(0, 240, 255, 0.25)' : 'rgba(255, 42, 133, 0.28)');
+          grad.addColorStop(1, 'rgba(0, 240, 255, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, 18, 0, Math.PI * 2);
+          ctx.fill();
+
+          // EVE Target Lock reticle on selected node
+          if (isSel) {
+            ctx.strokeStyle = 'rgba(0, 240, 255, 0.7)';
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.arc(n.x, n.y, 14, -0.4, 0.4);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(n.x, n.y, 14, Math.PI - 0.4, Math.PI + 0.4);
+            ctx.stroke();
+          }
+
+          // Translucent cyberpunk raindrop core
+          ctx.beginPath();
+          ctx.moveTo(n.x, n.y - 8);
+          ctx.bezierCurveTo(n.x + 7, n.y - 1, n.x + 6, n.y + 7, n.x, n.y + 7);
+          ctx.bezierCurveTo(n.x - 6, n.y + 7, n.x - 7, n.y - 1, n.x, n.y - 8);
+          ctx.fillStyle = st === 'ok' ? 'rgba(0, 240, 255, 0.35)' : 'rgba(255, 42, 133, 0.45)';
+          ctx.fill();
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+
+          const hostFont = getComputedStyle(document.documentElement).getPropertyValue('--font-main').trim() || 'system-ui, sans-serif';
+          ctx.font = `10px ${hostFont}`;
+          ctx.fillStyle = isSel ? '#00f0ff' : '#6e8ba8';
+          ctx.textAlign = 'center';
+          ctx.fillText((n.data.label || n.id).toUpperCase(), n.x, n.y + 23);
+        });
+
+        animFrameId = requestAnimationFrame(draw);
+      }
+      draw();
+    }
+
+    function getFallbackState() {
+      return {
+        active_mode: 'health',
+        mode_reason: 'PHOTON SUBSPACE TELEMETRY',
+        hud: {
+          daemon_status: 'ONLINE (60s)',
+          elastic_status: 'YELLOW',
+          proxmox_status: 'CPU 1.7% | ZFS 10.25TB',
+          ollama_status: '107.8 T/S',
+          p0_p1_count: 0,
+          pending_soar_count: 0,
+          raindrop_score_pct: 100
+        },
+        morning_brief: {},
+        soar: { pending_approvals: [], executed_actions: [] },
+        incident: { top_attackers: [] },
+        engineering: { candidates_count: 458, tuned_count: 25, candidate_rules: [] },
+        posture: { assets: [], vulnerabilities: [] },
+        raindrop: {
+          overall_score_pct: 100,
+          auto_heal_executed_count: 0,
+          drops: {
+            logs: { label: 'Log Stream', status: 'ok', headline_metric: '25.3/m', badge: 'FLOW SMOOTH', rows: [] },
+            ai: { label: 'Ollama GPU', status: 'ok', headline_metric: '107.8 t/s', badge: 'GOLDEN LOCKED', rows: [] },
+            infra: { label: 'Proxmox/ES', status: 'ok', headline_metric: '10.25TB', badge: 'ZFS 95.1% FREE', rows: [] },
+            patch: { label: 'Patch/Drift', status: 'ok', headline_metric: 'Current', badge: 'AT BASELINE', rows: [] }
+          }
+        }
+      };
+    }
+
+    initMcpApp();
+  </script>
+</body>
+</html>

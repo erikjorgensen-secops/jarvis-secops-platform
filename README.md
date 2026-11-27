@@ -23,7 +23,7 @@ Built within **Google Antigravity** on **Elasticsearch 8.17**, **Logstash**, **K
 - **Threat Intelligence & Behavioral Scoring**: Multi-feed reputation engine combining external intelligence (AbuseIPDB, VirusTotal) with local SIEM behavioral risk heuristics (0–100 score, horizontal port scan breadth, critical service targeting, Sysmon correlation).
 - **Autonomous SecOps Incident Triage**: Hands-off perimeter triage workflow analyzing attack spikes, categorizing threat actor profiles, and generating actionable drop/ban recommendations via local `llama3.2:3b` at **111.5 tok/s**.
 - **Dedicated Local GPU Acceleration**: Hardware PCIe passthrough to a dedicated Ollama VM powering sub-second local LLM inference (**111.5 tok/s**, 513ms warm latency) with zero external API dependencies or cloud data egress.
-- **Agentic AI Flight Recorder & MCP Server**: A standards-compliant **FastMCP** server providing autonomous security agents direct tool access (38 tools + `ui://jarvis/pane.html` MCP App) to the SIEM cluster while logging structured audit trails (`logs-ai.agent_tasks-default`) capturing reasoning tokens, throughput, and system health.
+- **Agentic AI Flight Recorder & MCP Server**: A standards-compliant **FastMCP** server providing autonomous security agents direct tool access (39 tools + `ui://jarvis/pane.html` MCP App) to the SIEM cluster while logging structured audit trails (`logs-ai.agent_tasks-default`) capturing reasoning tokens, throughput, and system health.
 - **EVE Photon Dynamic Security Panes & 24/7 Jarvis Pulse Daemon**: Unbundles traditional SIEM, SOAR, Vuln Management, Rule Engineering, and Pipeline Health consoles into a single translucent **Antigravity MCP App** (`open_jarvis_pane`) with 5 morphing Lenses, a Cyberpunk **Raindrop Baseline Pond** (Hybrid Pinned Golden + 7-Day Rolling Baseline with autonomous VRAM/TTL self-healing), and an always-on Proxmox service (`jarvis_pulse.py`) that compiles the 07:00 AM Morning Brief while workstations sleep.
 
 ---
@@ -133,7 +133,7 @@ The repository includes turnkey, self-contained Kibana 8.17 dashboard exports in
 
 ## 🛠️ FastMCP Server Tools Catalog
 
-The **Jarvis FastMCP Server** (`mcp-server/`) exposes **38 enterprise tools** and the **`ui://jarvis/pane.html` MCP App** to connected AI assistants:
+The **Jarvis FastMCP Server** (`mcp-server/`) exposes **39 enterprise tools** and the **`ui://jarvis/pane.html` MCP App** to connected AI assistants:
 
 | Category | Tool Name | Description |
 | :--- | :--- | :--- |
@@ -310,20 +310,22 @@ tests/test_threat_intel.py ...........                                   [100%]
 │   │   ├── jarvis_pulse.py     # 24/7 Proxmox background daemon (60s/15m/6h/06:45 AM loops)
 │   │   ├── ollama.py           # Async Ollama client manager
 │   │   ├── proxmox.py          # Async Proxmox VE REST client manager
-│   │   ├── server.py           # 38 registered FastMCP tools + ui://jarvis/pane.html MCP App
+│   │   ├── server.py           # 39 registered FastMCP tools + ui://jarvis/pane.html MCP App
 │   │   ├── soar_engine.py      # Hybrid deterministic + agentic SOAR engine with zero-lockout guardrails
 │   │   ├── threat_feeds.py     # Bulk IOC + 40+ CTI RSS ingestor & 90-day retro SIEM hunter
 │   │   ├── threat_intel.py     # Multi-feed threat intel & behavioral risk engine
 │   │   ├── ui/pane.html        # Self-contained EVE Photon translucent MCP App UI & Raindrop Pond
 │   │   ├── vuln_scanner.py     # Asset-to-CVE & CISA KEV vulnerability correlator
 │   │   └── workspace_state.py  # Dynamic workspace state, Raindrop baseline & auto-healing engine
-│   ├── tests/                  # Pytest automated test suite (54 unit tests)
+│   ├── tests/                  # Pytest automated test suite (56 unit tests)
 │   ├── Dockerfile              # Containerized MCP server
 │   └── pyproject.toml          # Project dependencies and tool settings
 ├── scripts/                    # Live verification, rule curation & SecOps runners
 │   ├── curate_detection_rules.py      # 3-stage CLI for rule scanning, dry-run & deployment
+│   ├── run_soar_pipeline.py           # End-to-end active SOAR verification runner
 │   ├── run_threat_intel_pipeline.py   # 4-stage CTI, asset vulnerability & identity OSINT runner
-│   └── test_threat_intel_live.py      # End-to-end threat intel & AI triage demo script
+│   ├── test_threat_intel_live.py      # End-to-end threat intel & AI triage demo script
+│   └── verify_detections_atomic.py    # Safe Purple-Team / Atomic Red Team detection drill runner
 ├── LICENSE                     # MIT License
 └── README.md                   # Platform documentation
 ```

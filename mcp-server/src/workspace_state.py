@@ -111,7 +111,7 @@ class JarvisWorkspaceStateManager:
         self._active_focus_entity: Optional[str] = None
 
     @staticmethod
-    def is_Workstation-01_night_window(now_local: Optional[datetime] = None) -> bool:
+    def is_workstation_night_window(now_local: Optional[datetime] = None) -> bool:
         """Return True if current local time is within the expected overnight sleep window for Workstation-01 (.10)."""
         dt = now_local or datetime.now().astimezone()
         start_hr, end_hr = GOLDEN_BASELINES["night_mode_hours_local"]
@@ -169,8 +169,8 @@ class JarvisWorkspaceStateManager:
         sysmon_epm_curr = round(sysmon_1h_count / 60.0, 1)
         sysmon_epm_7d = round(sysmon_7d_count / (7 * 24 * 60.0), 1) or GOLDEN_BASELINES["sysmon_events_per_min_nominal"]
 
-        is_night = self.is_Workstation-01_night_window(now_local)
-        Workstation-01_sleeping = (sysmon_1h_count == 0)
+        is_night = self.is_workstation_night_window(now_local)
+        workstation_sleeping = (sysmon_1h_count == 0)
 
         if unifi_epm_curr >= GOLDEN_BASELINES["unifi_events_per_min_surge"]:
             logs_status = "warn"
@@ -182,10 +182,10 @@ class JarvisWorkspaceStateManager:
             logs_status = "ok"
             logs_badge = "FLOW SMOOTH • 0% PACKET LOSS"
 
-        Workstation-01_state_label = (
+        workstation_state_label = (
             "Sleeping (Expected Night Mode)"
-            if (Workstation-01_sleeping and is_night)
-            else ("Active Stream" if not Workstation-01_sleeping else "Idle / Powered Off")
+            if (workstation_sleeping and is_night)
+            else ("Active Stream" if not workstation_sleeping else "Idle / Powered Off")
         )
 
         drop_logs = {
@@ -199,8 +199,8 @@ class JarvisWorkspaceStateManager:
             "unifi_golden_nominal": GOLDEN_BASELINES["unifi_events_per_min_nominal"],
             "sysmon_epm_current": sysmon_epm_curr,
             "sysmon_epm_7d_rolling": sysmon_epm_7d,
-            "Workstation-01_night_mode_active": is_night,
-            "Workstation-01_status": Workstation-01_state_label,
+            "workstation_night_mode_active": is_night,
+            "workstation_status": workstation_state_label,
             "rows": [
                 {
                     "name": "UniFi Syslog Stream (.ds-logs-network.unifi-*)",
@@ -211,8 +211,8 @@ class JarvisWorkspaceStateManager:
                 {
                     "name": "Winlogbeat Sysmon (Workstation-01 10.0.0.15)",
                     "baseline": f"Golden: {GOLDEN_BASELINES['sysmon_events_per_min_nominal']}/m (Awake)",
-                    "current": f"{sysmon_epm_curr} evt/min • {Workstation-01_state_label}",
-                    "state": "Night Mode" if (Workstation-01_sleeping and is_night) else "Healthy",
+                    "current": f"{sysmon_epm_curr} evt/min • {workstation_state_label}",
+                    "state": "Night Mode" if (workstation_sleeping and is_night) else "Healthy",
                 },
                 {
                     "name": "Logstash 8.17.0 & MaxMind GeoIP Enrichment (.209)",
@@ -573,7 +573,7 @@ class JarvisWorkspaceStateManager:
             "timestamp": now_utc.isoformat(),
             "overall_status": "nominal" if ok_count == len(drops) else "drift_detected",
             "overall_score_pct": overall_score_pct,
-            "Workstation-01_night_mode": is_night,
+            "workstation_night_mode": is_night,
             "auto_heal_executed_count": len(auto_heal_actions),
             "auto_heal_actions": auto_heal_actions,
             "drops": {
@@ -940,7 +940,7 @@ class JarvisWorkspaceStateManager:
                 "p0_p1_count": p0_p1_count,
                 "pending_soar_count": len(pending_soar),
                 "raindrop_score_pct": raindrop.get("overall_score_pct", 100.0),
-                "Workstation-01_night_mode": raindrop.get("Workstation-01_night_mode", False),
+                "workstation_night_mode": raindrop.get("workstation_night_mode", False),
             },
             "morning_brief": latest_brief,
             "soar": {

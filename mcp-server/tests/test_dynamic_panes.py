@@ -121,12 +121,12 @@ def _build_mock_state_manager():
     return mgr, ollama_manager, soar_engine
 
 
-def test_Workstation-01_night_mode_window():
+def test_workstation_night_mode_window():
     """Verify Workstation-01 (.10) Night-Mode detection between 22:00 and 07:00 local time."""
     night_dt = datetime(2026, 11, 27, 2, 30)
     day_dt = datetime(2026, 11, 27, 11, 15)
-    assert JarvisWorkspaceStateManager.is_Workstation-01_night_window(night_dt) is True
-    assert JarvisWorkspaceStateManager.is_Workstation-01_night_window(day_dt) is False
+    assert JarvisWorkspaceStateManager.is_workstation_night_window(night_dt) is True
+    assert JarvisWorkspaceStateManager.is_workstation_night_window(day_dt) is False
 
 
 @pytest.mark.asyncio

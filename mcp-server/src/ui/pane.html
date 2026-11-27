@@ -461,7 +461,7 @@
       document.getElementById('hud-ai').textContent = hud.ollama_status || '107.8 t/s';
 
       const nightEl = document.getElementById('hud-night');
-      nightEl.style.display = hud.Workstation-01_night_mode ? 'inline-block' : 'none';
+      nightEl.style.display = hud.workstation_night_mode ? 'inline-block' : 'none';
 
       const p1El = document.getElementById('hud-p1');
       const p1Count = hud.p0_p1_count || 0;

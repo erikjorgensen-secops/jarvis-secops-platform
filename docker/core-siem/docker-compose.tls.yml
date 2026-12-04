@@ -1,0 +1,44 @@
+# ==============================================================================
+# Jarvis Core SIEM - Internal TLS / HTTPS Override
+#
+# Prerequisite: run `./enable-tls.sh` once on orchestrator (10.0.0.20)
+# to generate ./certs/ca, ./certs/es, and ./certs/kibana via elasticsearch-certutil.
+#
+# Launch with:
+#   docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
+# ==============================================================================
+
+services:
+  elasticsearch:
+    environment:
+      - xpack.security.http.ssl.enabled=true
+      - xpack.security.http.ssl.key=/usr/share/elasticsearch/config/certs/es/es.key
+      - xpack.security.http.ssl.certificate=/usr/share/elasticsearch/config/certs/es/es.crt
+      - xpack.security.http.ssl.certificate_authorities=/usr/share/elasticsearch/config/certs/ca/ca.crt
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+      - ./certs:/usr/share/elasticsearch/config/certs:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s --cacert /usr/share/elasticsearch/config/certs/ca/ca.crt -o /dev/null -w '%{http_code}' https://localhost:9200/_cluster/health | grep -qE '^(200|401)$'"]
+
+  kibana:
+    environment:
+      - ELASTICSEARCH_HOSTS=https://elasticsearch:9200
+      - ELASTICSEARCH_SSL_CERTIFICATEAUTHORITIES=/usr/share/kibana/config/certs/ca/ca.crt
+      - SERVER_SSL_ENABLED=true
+      - SERVER_SSL_CERTIFICATE=/usr/share/kibana/config/certs/kibana/kibana.crt
+      - SERVER_SSL_KEY=/usr/share/kibana/config/certs/kibana/kibana.key
+    volumes:
+      - kibana_data:/usr/share/kibana/data
+      - ./certs:/usr/share/kibana/config/certs:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s --cacert /usr/share/kibana/config/certs/ca/ca.crt -I https://localhost:5601/api/status | grep -q 'HTTP/1.1 200 OK\\|HTTP/1.1 302 Found'"]
+
+  logstash:
+    environment:
+      - ELASTICSEARCH_HOSTS=https://elasticsearch:9200
+    volumes:
+      - ./pipeline:/usr/share/logstash/pipeline:ro
+      - ./pipeline-tls/99-outputs.conf:/usr/share/logstash/pipeline/99-outputs.conf:ro
+      - ./config/logstash.yml:/usr/share/logstash/config/logstash.yml:ro
+      - ./certs/ca/ca.crt:/usr/share/logstash/config/certs/ca/ca.crt:ro

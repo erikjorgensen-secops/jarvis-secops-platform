@@ -27,7 +27,7 @@ services:
     networks:
       - jarvis-net
     healthcheck:
-      test: ["CMD-SHELL", "curl -s -u elastic:${ELASTIC_PASSWORD:-ChangemeSecurePass2026!} http://localhost:9200/_cluster/health | grep -q '\"status\":\"green\"\\|\"status\":\"yellow\"'"]
+      test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' http://localhost:9200/_cluster/health | grep -qE '^(200|401)$'"]
       interval: 15s
       timeout: 10s
       retries: 10

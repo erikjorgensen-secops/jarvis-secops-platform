@@ -66,6 +66,7 @@ async def test_execute_ai_task_success():
     mock_es_client.index = AsyncMock(return_value=mock_es_index_response)
 
     with patch("src.server.ollama_manager.generate", new_callable=AsyncMock, return_value=mock_ollama_response) as mock_gen, \
+         patch("src.server.ollama_manager.get_running_models", new_callable=AsyncMock, return_value=[]), \
          patch("src.server.ai_harness.sample_infrastructure", new_callable=AsyncMock, return_value={"running_models_count": 0}), \
          patch("src.server.es_manager.get_client", return_value=mock_es_client):
         res = await execute_ai_task(
@@ -110,6 +111,7 @@ async def test_execute_ai_task_ollama_error():
     mock_es_client.index = AsyncMock(return_value={"_id": "audit_err_456"})
 
     with patch("src.server.ollama_manager.generate", new_callable=AsyncMock, side_effect=RuntimeError("Ollama CUDA Out Of Memory")), \
+         patch("src.server.ollama_manager.get_running_models", new_callable=AsyncMock, return_value=[]), \
          patch("src.server.ai_harness.sample_infrastructure", new_callable=AsyncMock, return_value={"running_models_count": 0}), \
          patch("src.server.es_manager.get_client", return_value=mock_es_client):
         res = await execute_ai_task(

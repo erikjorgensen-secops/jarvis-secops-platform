@@ -1,8 +1,8 @@
 # 🛡️ Jarvis Curated Detection Rules Catalog (Deployed to Elastic SIEM)
 
-- **Last Synced**: `2026-11-14 19:16:31 UTC`
-- **Total Rules Deployed**: **25 / 25**
-- **Target Data Streams**: `winlogbeat-*`, `logs-endpoint.sysmon-*`, `logs-network.unifi-default`
+- **Last Synced**: `2026-12-04 15:19:00 UTC`
+- **Total Rules Deployed**: **26 / 26**
+- **Target Data Streams**: `winlogbeat-*`, `filebeat-*`, `auditbeat-*`, `logs-network.unifi-*`, `logs-threat_intel.indicators-*`
 
 | # | Rule Name | Severity | Urgency | Language | MITRE Tactics | 30d Dry-Run Hits | Kibana Status |
 | :---: | :--- | :---: | :---: | :---: | :--- | :---: | :---: |
@@ -31,3 +31,4 @@
 | 23 | **NetSupport Manager Execution from an Unusual Path** (`command_and_control_rmm_netsupport_susp_path.toml`) | `HIGH` | **88/100** | `EQL` | Command and Control | 0 | ✅ Active |
 | 24 | **Unusual Executable File Creation by a System Critical Process** (`defense_evasion_system_critical_proc_abnormal_file_activity.toml`) | `HIGH` | **88/100** | `EQL` | Defense Evasion, Execution | 0 | ✅ Active |
 | 25 | **Conhost Spawned By Suspicious Parent Process** (`execution_via_hidden_shell_conhost.toml`) | `HIGH` | **88/100** | `EQL` | Execution, Defense Evasion | 0 | ✅ Active |
+| 26 | **Threat Intel IP Indicator Match (UniFi, Sysmon & Linux Fleet)** (`jarvis_threat_intel_ip_match.json`) | `HIGH` | **95/100** | `THREAT_MATCH` | Command and Control (T1071) | 0 | ✅ Active |

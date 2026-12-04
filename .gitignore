@@ -2,6 +2,10 @@
 .env
 *.env
 !.env.example
+docker/core-siem/certs/
+mcp-server/certs/
+*.key
+*.pem
 
 # Python
 __pycache__/

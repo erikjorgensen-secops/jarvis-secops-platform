@@ -5,7 +5,7 @@
 [![Proxmox VE](https://img.shields.io/badge/Proxmox_VE-Virtualization-E57000?style=for-the-badge&logo=proxmox&logoColor=white)](https://www.proxmox.com/)
 [![Ollama GPU](https://img.shields.io/badge/Ollama_GPU-Local_Inference-black?style=for-the-badge&logo=nvidia&logoColor=white)](https://ollama.ai/)
 [![Built in Antigravity](https://img.shields.io/badge/Built_in-Google_Antigravity-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://idx.dev/)
-[![Python Tests](https://img.shields.io/badge/Pytest-56_Passed_(100%25)-success?style=for-the-badge&logo=pytest&logoColor=white)](mcp-server/tests)
+[![Python Tests](https://img.shields.io/badge/Pytest-59_Passed_(100%25)-success?style=for-the-badge&logo=pytest&logoColor=white)](mcp-server/tests)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](LICENSE)
 
 An enterprise-grade, hybrid Security Operations (SecOps) platform that unifies perimeter firewall intelligence, endpoint telemetry, virtualization observability, threat intelligence & asset vulnerability management, and agentic AI incident triage into an air-gapped, zero-cloud architecture.
@@ -17,8 +17,9 @@ Built within **Google Antigravity** on **Elasticsearch 8.17**, **Logstash**, **K
 ## 🌟 Executive Summary & Architectural Highlights
 
 - **Perimeter Telemetry Streaming**: High-throughput syslog ingestion (UDP/TCP 514) from UniFi Dream Router (UDR) gateways, processing over **1.12 million firewall drops** with automated Grok parsing and MaxMind GeoIP / ASN enrichment.
-- **Endpoint Detection & Visibility**: Real-time Windows endpoint monitoring via **Microsoft Sysmon** and Elastic Winlogbeat, capturing process lineage (EID 1), network connections (EID 3), file tampering (EID 11), registry persistence (EID 13), and DNS queries (EID 22).
-- **Detection-as-Code & Automated Rule Curation**: 3-stage pipeline that evaluates **720+ upstream `elastic/detection-rules`** against live Elasticsearch `_field_caps`, runs 12-way parallel EQL/KQL retro-hunts with telemetry liveness proof across **393 compatible candidates**, tunes homelab exceptions, and deploys **25 high-signal rules** directly to Kibana's Detection Engine.
+- **Multi-OS Endpoint & Hypervisor Telemetry (`deploy-agents/`)**: Turnkey installers for Windows (**Microsoft Sysmon** + Winlogbeat capturing EIDs 1, 3, 11, 13, 22 + PowerShell 4104) and role-aware Linux/Proxmox hosts (**Filebeat + Auditbeat** capturing kernel `execve`, sockets, SSH/PAM, Docker container logs with SIEM feedback-loop exclusion, and Samba SMB audit logs).
+- **Detection-as-Code & Native CTI `threat_match`**: 3-stage pipeline evaluating **730+ upstream `elastic/detection-rules`** against live Elasticsearch `_field_caps`, deploying **26 active Kibana Detection Engine rules** — including a continuous real-time `threat_match` rule joining UniFi, Winlogbeat, Filebeat, and Auditbeat traffic against `logs-threat_intel.indicators-*`.
+- **End-to-End `TLSv1.3` & Least-Privilege Agent Guardrails**: Internal Jarvis Root CA (`docker/core-siem/enable-tls.sh` + `docker-compose.tls.yml`) securing Elasticsearch, Kibana, Logstash, FastMCP, and Beats over verified `TLSv1.3`, paired with a scoped `jarvis_mcp_agent` API key (strictly read-only on raw production telemetry with verified `403` write/security blocks).
 - **Virtualization & Host Observability**: Bidirectional telemetry integration with **Proxmox VE** REST APIs, tracking node CPU/RAM allocations, virtual machine states, and ZFS storage pools.
 - **Threat Intelligence & Behavioral Scoring**: Multi-feed reputation engine combining external intelligence (AbuseIPDB, VirusTotal) with local SIEM behavioral risk heuristics (0–100 score, horizontal port scan breadth, critical service targeting, Sysmon correlation).
 - **Autonomous SecOps Incident Triage**: Hands-off perimeter triage workflow analyzing attack spikes, categorizing threat actor profiles, and generating actionable drop/ban recommendations via local `llama3.2:3b` at **111.5 tok/s**.
@@ -32,38 +33,41 @@ Built within **Google Antigravity** on **Elasticsearch 8.17**, **Logstash**, **K
 
 ```mermaid
 flowchart TD
-    subgraph Perimeter["Perimeter & Endpoint Sources"]
+    subgraph Perimeter["Perimeter, Endpoint & Hypervisor Sources"]
         UDR["Ubiquiti UniFi Dream Router\n(Firewall Drops & IPS/IDS)"]
-        SYS["Windows 11 Workstations\n(Sysmon + Winlogbeat)"]
-        PVE_HOST["Proxmox VE Host\n(VMs, Containers, ZFS Pool)"]
+        SYS["Windows 11 Workstations\n(Sysmon + Winlogbeat TLSv1.3)"]
+        LIN["Linux & Proxmox Fleet\n(Filebeat + Auditbeat TLSv1.3\npve, orchestrator, fileshare SMB)"]
+        PVE_HOST["Proxmox VE Host\n(VMs, LXCs, ZFS Pool)"]
     end
 
     subgraph Ingestion["Ingestion & Normalization Layer"]
-        LS["Logstash 8.17 Pipeline\n- Grok Syslog Parser\n- MaxMind GeoIP Enrichment\n- MaxMind ASN Enrichment\n- ECS Normalization"]
+        LS["Logstash 8.17 Pipeline\n- Grok Syslog Parser\n- TLSv1.3 Output (action: create)\n- ECS Normalization"]
         IP["Elasticsearch Ingest Pipeline\n(unifi-firewall-ecs-geoip)"]
     end
 
-    subgraph CoreSIEM["Core SIEM Cluster (Proxmox VM 1)"]
-        ES[("Elasticsearch 8.17 Cluster\n- logs-network.unifi-default\n- logs-endpoint.sysmon-default\n- logs-ai.agent_tasks-default\n- metrics-system.health-default")]
-        KIB["Kibana 8.17 Analytics & Detection Engine\n- 25 Active Detection Rules\n- UniFi Threat Map\n- Sysmon Process Tree\n- AI Flight Recorder"]
+    subgraph CoreSIEM["Core SIEM Cluster (Proxmox VM 100 — HTTPS TLSv1.3)"]
+        ES[("Elasticsearch 8.17 Cluster (HTTPS)\n- logs-network.unifi-default\n- winlogbeat-* / filebeat-* / auditbeat-*\n- logs-threat_intel.indicators-default\n- logs-ai.agent_tasks-default")]
+        KIB["Kibana 8.17 Analytics & Detection Engine (HTTPS)\n- 26 Active Detection Rules (incl. CTI threat_match)\n- UniFi Threat Map & Sysmon Process Tree\n- Active SOAR & AI Flight Recorder"]
     end
 
-    subgraph GPUCompute["Local GPU Compute Node (Proxmox VM 2)"]
+    subgraph GPUCompute["Local GPU Compute Node (Proxmox VM 100)"]
         GPU["NVIDIA GPU Passthrough\n(GTX 1070 8GB VRAM)"]
-        OLLAMA["Ollama 0.40+ Engine\n- Llama 3.2 3B (111 tok/s triage)\n- Qwen 2.5/3.5 (Deep Reasoning)"]
+        OLLAMA["Ollama 0.40+ Engine\n- Llama 3.2 3B (141 tok/s triage)\n- Qwen 3.5 9B (Deep Reasoning)"]
     end
 
     subgraph AgentLayer["Agentic AI & FastMCP Orchestration"]
-        MCP["Jarvis FastMCP Server\n(21 Security & Ops Tools)"]
-        AI_AGENT["Autonomous AI Agents\n(Claude, Gemini, Antigravity)"]
+        MCP["Jarvis FastMCP Server\n(39 Tools + EVE Photon MCP App)\nScoped jarvis_mcp_agent API Key"]
+        AI_AGENT["Autonomous AI Agents\n(Google Antigravity, Claude, Gemini)"]
     end
 
     UDR -->|Syslog UDP/TCP 514| LS
-    SYS -->|Beats TCP 5044| LS
+    SYS -->|Beats TLSv1.3 9200| ES
+    LIN -->|Beats TLSv1.3 9200| ES
     PVE_HOST -.->|REST API 8006| MCP
-    LS --> IP --> ES
-    ES <--> KIB
-    MCP <-->|Async Elasticsearch API| ES
+    LS -->|TLSv1.3| IP --> ES
+    ES <-->|TLSv1.3| KIB
+    MCP <-->|HTTPS + Scoped API Key| ES
+    MCP <-->|HTTPS + Scoped API Key| KIB
     MCP <-->|Local REST API 11434| OLLAMA
     GPU --- OLLAMA
     AI_AGENT <-->|Model Context Protocol| MCP
@@ -77,12 +81,12 @@ flowchart TD
 | :--- | :--- | :--- |
 | **Ingested Firewall Events** | **3,372,666+ documents** | Real-world WAN drop & flow telemetry from UniFi Dream Router |
 | **Endpoint Events Streamed** | **117,143+ documents** | Windows Sysmon & Security telemetry forwarded via Winlogbeat |
-| **Detection Rules Deployed** | **25 Active / 393 Verified** | Curated from 720 upstream `elastic/detection-rules` via 30-day live retro-hunt |
+| **Detection Rules Deployed** | **26 Active / 395 Verified** | Curated from 730 upstream `elastic/detection-rules` + native CTI `threat_match` rule |
 | **Local LLM Throughput** | **111.5 tokens / second** | `llama3.2:3b` on dedicated NVIDIA GTX 1070 GPU |
 | **Warm Inference Latency** | **513 ms** | Sub-second threat triage without cloud API hops |
 | **Reasoning Model Support** | Native thinking extraction | Captures chain-of-thought traces (`qwen3.5:9b`) without payload truncation |
 | **SIEM Storage Efficiency** | **Elasticsearch Index Lifecycle** | Automated single-node data streams with rollover policies |
-| **Test Suite Reliability** | **56 / 56 Passing (100%)** | Full unit test coverage across MCP tools, SOAR guardrails, Dynamic Panes, Raindrop self-healing, CPE semver filtering, Purple-Team drills, detection curation, threat intel, and AI harness |
+| **Test Suite Reliability** | **59 / 59 Passing (100%)** | Full unit test coverage across MCP tools, SOAR guardrails, Dynamic Panes, Raindrop self-healing, TLS/API-key auth, `threat_match` rules, CPE semver filtering, Purple-Team drills, and AI harness |
 
 ---
 
@@ -201,20 +205,36 @@ The **Jarvis FastMCP Server** (`mcp-server/`) exposes **39 enterprise tools** an
 - (Optional for GPU node) NVIDIA Container Toolkit with compatible driver
 - Python 3.10+ (for local MCP server execution)
 
-### 1. Launch Core SIEM (Elasticsearch, Logstash, Kibana)
+### 1. Launch Core SIEM (Elasticsearch, Logstash, Kibana) with Optional Internal `TLSv1.3`
 ```bash
 cd docker/core-siem
 cp .env.example .env
 # Edit .env with your desired passwords and memory allocations
+
+# Standard HTTP startup:
 docker compose up -d
+
+# Recommended: Mint internal Jarvis Root CA & launch over verified HTTPS (TLSv1.3):
+sudo bash ./enable-tls.sh --apply
 ```
 Once healthy:
-- **Elasticsearch**: `http://localhost:9200`
-- **Kibana**: `http://localhost:5601`
+- **Elasticsearch**: `https://localhost:9200` (or `http://localhost:9200` without TLS override)
+- **Kibana**: `https://localhost:5601`
 - **Logstash Syslog Port**: UDP/TCP `514`
 - **Logstash Beats Port**: TCP `5044`
 
-### 2. Launch Local GPU Inference Node (Ollama)
+### 2. Onboard Windows, Linux & Proxmox Hosts (`deploy-agents/`)
+Use the turnkey installers in [`deploy-agents/`](deploy-agents/README.md) with a scoped Elastic shipper API key:
+```powershell
+# Windows 10/11 (Administrator PowerShell — installs Sysmon64 + Winlogbeat 8.17)
+powershell -ExecutionPolicy Bypass -File .\deploy-agents\install-jarvis-windows.ps1 -ElasticHost 10.0.0.20 -ApiKey "id:secret"
+```
+```bash
+# Linux / Proxmox VE / Docker / Samba LXC (auto-detects host role; installs Filebeat + Auditbeat)
+sudo bash ./deploy-agents/install-jarvis-linux.sh --elastic-host 10.0.0.20 --api-key "id:secret"
+```
+
+### 3. Launch Local GPU Inference Node (Ollama)
 ```bash
 cd docker/gpu-compute
 cp .env.example .env
@@ -224,17 +244,18 @@ docker compose up -d
 docker exec -it jarvis-ollama-gpu ollama pull llama3.2:3b
 ```
 
-### 3. Import Pre-built Dashboards
+### 4. Import Pre-built Dashboards
 In the Kibana Web UI:
 1. Navigate to **Stack Management** $\rightarrow$ **Saved Objects**.
 2. Click **Import** in the upper-right corner.
-3. Upload `docker/core-siem/dashboards/unifi-threat-map.ndjson`, `sysmon-endpoint.ndjson`, or `ai-observability-flight-recorder.ndjson`.
+3. Upload `docker/core-siem/dashboards/unifi-threat-map.ndjson`, `sysmon-endpoint.ndjson`, `soar-active-response.ndjson`, `threat-intel-vuln-identity.ndjson`, or `ai-observability-flight-recorder.ndjson`.
 
-### 4. Run the FastMCP Server
+### 5. Run the FastMCP Server (Least-Privilege API Key + Verified TLS)
 ```bash
 cd mcp-server
 cp .env.example .env
-# Configure ELASTIC_HOST, PROXMOX_HOST, and OLLAMA_HOST in .env
+# Configure ELASTIC_HOST, ELASTIC_API_KEY (jarvis_mcp_agent), ELASTIC_USE_SSL=true,
+# ELASTIC_CA_CERT=certs/ca.crt, PROXMOX_HOST, and OLLAMA_HOST in .env
 
 # Run directly using FastMCP CLI
 fastmcp run src/server.py:mcp
@@ -251,8 +272,11 @@ Or connect via Claude Desktop / Antigravity by adding to your MCP configuration:
       "env": {
         "ELASTIC_HOST": "10.0.0.20",
         "ELASTIC_PORT": "9200",
-        "ELASTIC_USER": "elastic",
-        "ELASTIC_PASSWORD": "your_secure_password",
+        "ELASTIC_API_KEY": "your_scoped_jarvis_mcp_agent_api_key",
+        "ELASTIC_USE_SSL": "true",
+        "ELASTIC_VERIFY_SSL": "true",
+        "ELASTIC_CA_CERT": "certs/ca.crt",
+        "KIBANA_USE_SSL": "true",
         "OLLAMA_HOST": "10.0.0.20",
         "OLLAMA_PORT": "11434"
       }
@@ -278,16 +302,19 @@ Output:
 platform linux -- Python 3.11+, pytest-9.1.1
 rootdir: /opt/jarvis/mcp-server
 configfile: pyproject.toml
-collected 37 items
+collected 59 items
 
-tests/test_ai_harness.py .........                                       [ 24%]
-tests/test_detection_rules.py .....                                      [ 37%]
+tests/test_ai_harness.py .........                                       [ 15%]
+tests/test_detection_rules.py .....                                      [ 23%]
+tests/test_dynamic_panes.py ..........                                   [ 40%]
 tests/test_mcp_tools.py ...                                              [ 45%]
-tests/test_ollama_tools.py ....                                          [ 56%]
-tests/test_proxmox_tools.py .....                                        [ 70%]
-tests/test_threat_intel.py ...........                                   [100%]
+tests/test_ollama_tools.py ....                                          [ 52%]
+tests/test_proxmox_tools.py .....                                        [ 61%]
+tests/test_soar_engine.py ......                                         [ 71%]
+tests/test_threat_intel.py ...........                                   [ 89%]
+tests/test_threat_intel_pipeline.py ......                               [100%]
 
-============================= 37 passed in 0.98s ==============================
+============================= 59 passed in 1.90s ==============================
 ```
 
 ---
@@ -295,22 +322,30 @@ tests/test_threat_intel.py ...........                                   [100%]
 ## 📂 Repository Layout
 
 ```text
+├── deploy-agents/              # Turnkey multi-OS endpoint telemetry installers
+│   ├── install-jarvis-linux.sh   # Role-aware Filebeat + Auditbeat (Proxmox, Docker, Samba LXC)
+│   ├── install-jarvis-windows.ps1 # Automated Microsoft Sysmon64 + Winlogbeat 8.17 installer
+│   └── README.md                 # Multi-host rollout & scoped API key deployment guide
 ├── detection-rules/            # Curated & tuned Elastic SIEM detection rules
-│   ├── deployed/               # 25 live Kibana Detection Engine deployment receipts
-│   ├── tuned/                  # 25 homelab-tuned rule JSON definitions
+│   ├── deployed/               # 26 live Kibana Detection Engine receipts (incl. CTI threat_match)
+│   ├── tuned/                  # 26 homelab-tuned rule JSON definitions
 │   └── DEPLOYED_RULES_CATALOG.md # Full catalog of deployed rules & retro-hunt metrics
 ├── docker/
 │   ├── core-siem/              # Elastic SIEM cluster definition
 │   │   ├── config/             # Logstash runtime configuration
 │   │   ├── dashboards/         # Exported Kibana NDJSON dashboards
 │   │   ├── pipeline/           # Logstash grok, filter, and output pipelines
-│   │   └── docker-compose.yml  # Elasticsearch, Kibana, Logstash stack
+│   │   ├── pipeline-tls/       # TLSv1.3 Logstash output pipeline with GeoIP routing
+│   │   ├── docker-compose.yml  # Base Elasticsearch, Kibana, Logstash stack
+│   │   ├── docker-compose.tls.yml # Internal HTTPS / TLSv1.3 Compose override
+│   │   ├── enable-tls.sh       # Private Jarvis Root CA & SAN cert provisioner
+│   │   └── jarvis-pulse.service # 24/7 systemd unit for Proxmox background daemon
 │   └── gpu-compute/            # Local AI compute node
 │       ├── scripts/            # Model bootstrap scripts
 │       └── docker-compose.yml  # Ollama with NVIDIA GPU passthrough
 ├── docs/                       # Technical deployment guides & dashboard previews
 │   ├── images/                 # Live Kibana, Dynamic Panes, SOAR, AI triage & rule previews
-│   ├── dynamic-panes-and-soar-architecture.md # EVE Photon Dynamic Panes, Raindrop & SOAR guide
+│   ├── dynamic-panes-and-soar-architecture.md # EVE Photon Dynamic Panes, Raindrop, SOAR & TLS guide
 │   ├── proxmox-gpu-passthrough.md # IOMMU, VFIO, and Docker CUDA configuration
 │   ├── sysmon-deployment.md       # Windows Sysmon & Winlogbeat deployment
 │   └── unifi-syslog-setup.md      # UniFi Dream Router remote syslog guide
@@ -318,10 +353,10 @@ tests/test_threat_intel.py ...........                                   [100%]
 │   ├── config/                 # Environment relevance profile & baseline asset inventory
 │   │   └── environment-profile.json
 │   ├── src/                    # Tool implementations and AI observability harness
-│   │   ├── ai_harness.py       # Metrics, token extraction, and SIEM audit logging
+│   │   ├── ai_harness.py       # Metrics, token extraction, VRAM swap guard & SIEM audit logging
 │   │   ├── asset_inventory.py  # Hybrid asset discovery (Proxmox, SIEM, active LAN scan)
-│   │   ├── client.py           # Async Elasticsearch client manager
-│   │   ├── detection_rules.py  # 3-stage Elastic detection rule curation & dry-run engine
+│   │   ├── client.py           # Async Elasticsearch/Kibana client (least-privilege API Key + TLS)
+│   │   ├── detection_rules.py  # 3-stage Elastic rule curation & native threat_match deployment
 │   │   ├── identity_osint.py   # Personal identity, infostealer & breach OSINT monitor
 │   │   ├── jarvis_pulse.py     # 24/7 Proxmox background daemon (60s/15m/6h/06:45 AM loops)
 │   │   ├── ollama.py           # Async Ollama client manager
@@ -331,9 +366,9 @@ tests/test_threat_intel.py ...........                                   [100%]
 │   │   ├── threat_feeds.py     # Bulk IOC + 40+ CTI RSS ingestor & 90-day retro SIEM hunter
 │   │   ├── threat_intel.py     # Multi-feed threat intel & behavioral risk engine
 │   │   ├── ui/pane.html        # Self-contained EVE Photon translucent MCP App UI & Raindrop Pond
-│   │   ├── vuln_scanner.py     # Asset-to-CVE & CISA KEV vulnerability correlator
+│   │   ├── vuln_scanner.py     # Asset-to-CVE & CISA KEV vulnerability correlator (CPE SemVer)
 │   │   └── workspace_state.py  # Dynamic workspace state, Raindrop baseline & auto-healing engine
-│   ├── tests/                  # Pytest automated test suite (56 unit tests)
+│   ├── tests/                  # Pytest automated test suite (59 unit tests)
 │   ├── Dockerfile              # Containerized MCP server
 │   └── pyproject.toml          # Project dependencies and tool settings
 ├── scripts/                    # Live verification, rule curation & SecOps runners

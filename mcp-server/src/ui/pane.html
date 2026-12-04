@@ -356,6 +356,16 @@
       }
     }
 
+    async function openExternalLink(url) {
+      if (!url) return;
+      showToast(`// OPENING ELASTIC ALERT IN BROWSER...`);
+      try {
+        await sendRpcRequest('ui/open-link', { url });
+      } catch (e) {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+    }
+
     async function handoffToChat(promptText, contextJson) {
       showToast(`// UPLINKING TELEMETRY TO AI CO-PILOT...`);
       try {
@@ -543,21 +553,32 @@
         const attackers = (s.incident && s.incident.top_attackers) || [];
         const detAlerts = (s.incident && s.incident.detection_alerts) || [];
 
-        const alertRows = detAlerts.map(al => `
+        const alertRows = detAlerts.map(al => {
+          const metaLine = al.command_line
+            ? `HOST: <strong>${al.host}</strong> • PROC: ${al.process_name} • CMD: ${(al.command_line || '').slice(0, 85)}`
+            : `HOST: <strong>${al.host}</strong> • ${al.details ? al.details.slice(0, 110) : (al.process_name || 'Kibana Security Signal')}`;
+          const openBtn = al.kibana_url
+            ? `<button class="btn-primary" onclick="openExternalLink('${al.kibana_url.replace(/'/g, "\\'")}')">↗ OPEN IN ELASTIC</button>`
+            : '';
+          const clearBtn = al.is_drill
+            ? `<button class="btn-danger" onclick="callJarvisTool('run_purple_team_drill', {cleanup_previous: true}).then(() => refreshWorkspaceState(false))">CLEAR DRILL</button>`
+            : '';
+          return `
           <div class="row-item" style="border-left:2px solid var(--cyber-magenta);">
             <div>
               <strong style="color:var(--cyber-magenta)">▲ [${al.severity}] ${al.rule_name}</strong>
               <span class="pill pill-danger mono">${al.mitre_tactic || 'SIGNAL'}</span>
               <div class="muted mono" style="font-size:11px; margin-top:2px;">
-                HOST: <strong>${al.host}</strong> • PROC: ${al.process_name} • CMD: ${(al.command_line || '').slice(0, 85)}
+                ${metaLine}
               </div>
             </div>
-            <div style="display:flex; gap:4px;">
-              <button class="btn-danger" onclick="callJarvisTool('run_purple_team_drill', {cleanup_previous: true}).then(() => refreshWorkspaceState(false))">CLEAR DRILL</button>
+            <div style="display:flex; gap:4px; flex-shrink:0;">
+              ${openBtn}
+              ${clearBtn}
               <button onclick="handoffToChat('Triage detection alert ${al.rule_name} on ${al.host} and recommend containment.', ${JSON.stringify(al).replace(/"/g, '&quot;')})">AI UPLINK</button>
             </div>
-          </div>
-        `).join('');
+          </div>`;
+        }).join('');
 
         const rows = attackers.length ? attackers.map(a => `
           <div class="row-item">

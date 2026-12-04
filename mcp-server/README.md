@@ -19,9 +19,9 @@ An asynchronous FastMCP server that connects AI assistants and multi-agent orche
 | Tool Name | Parameters | Description |
 | :--- | :--- | :--- |
 | `get_cluster_health` | None | Returns cluster health status, shard counts, and active index statistics. |
-| `search_security_events` | `query`, `index_pattern`, `hours_back`, `limit` | Executes Lucene queries across security logs (e.g. `event.action: firewall-drop`). |
+| `search_security_events` | `query`, `index_pattern`, `hours_back`, `limit` | Executes Lucene queries across security logs (`logs-*, winlogbeat-*, filebeat-*, auditbeat-*` by default). |
 | `triage_unifi_firewall` | `hours_back`, `top_n` | Aggregates UniFi Dream Router logs to discover top blocked attacker IPs and ports. |
-| `investigate_indicator` | `indicator`, `hours_back` | Cross-correlates an IP, domain, or hash across UniFi logs and Sysmon events with automated threat intelligence scoring. |
+| `investigate_indicator` | `indicator`, `hours_back` | Cross-correlates an IP, domain, or hash across UniFi, Windows Sysmon, and Linux Filebeat/Auditbeat logs with automated threat intelligence scoring. |
 | `lookup_threat_intel` | `indicator`, `hours_back` | Evaluates an IP, domain, or hash against AbuseIPDB, VirusTotal, and local behavioral risk scoring heuristics. |
 | `triage_threat_actors` | `hours_back`, `top_n`, `generate_ai_summary` | Autonomous SecOps workflow: scans perimeter drop surges, enriches top attackers, and synthesizes executive AI triage via Llama 3.2. |
 | `sync_asset_inventory` | `run_active_scan`, `extra_ips` | Discovers and syncs homelab assets (UniFi Dream Router, Proxmox VE, Windows 11 Sysmon endpoint, Elastic SIEM, Ollama GPU) with active LAN port/banner probing into `logs-threat_intel.assets-default`. |
@@ -80,12 +80,17 @@ An asynchronous FastMCP server that connects AI assistants and multi-agent orche
 Set the following in `mcp-server/.env`:
 
 ```ini
-# Elastic SIEM
+# Elastic SIEM & Kibana (Least-Privilege API Key + Verified TLSv1.3)
 ELASTIC_HOST=10.0.0.20
 ELASTIC_PORT=9200
-ELASTIC_USER=elastic
-ELASTIC_PASSWORD=ChangemeSecurePass2026!
-ELASTIC_USE_SSL=false
+ELASTIC_API_KEY=your_scoped_jarvis_mcp_agent_api_key
+ELASTIC_USE_SSL=true
+ELASTIC_VERIFY_SSL=true
+ELASTIC_CA_CERT=certs/ca.crt
+KIBANA_PORT=5601
+KIBANA_USE_SSL=true
+KIBANA_VERIFY_SSL=true
+KIBANA_CA_CERT=certs/ca.crt
 
 # Proxmox VE REST API
 PROXMOX_HOST=10.0.0.10
@@ -93,8 +98,6 @@ PROXMOX_PORT=8006
 PROXMOX_VERIFY_SSL=false
 PROXMOX_TOKEN_ID=secops-agent@pve!jarvis-token
 PROXMOX_TOKEN_SECRET=00000000-0000-0000-0000-000000000000
-PROXMOX_USER=jarvis
-PROXMOX_PASSWORD=...
 
 # Ollama GPU Compute Node
 OLLAMA_HOST=10.0.0.20

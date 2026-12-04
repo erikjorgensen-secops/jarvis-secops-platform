@@ -891,17 +891,14 @@ class DetectionRuleCurator:
 
         kibana_status: Dict[str, Any] = {"deployed": False}
         if deploy_to_kibana:
-            kibana_host = os.getenv("ELASTIC_HOST", "10.0.0.20")
-            kibana_port = os.getenv("KIBANA_PORT", "5601")
-            user = os.getenv("ELASTIC_USER", "elastic")
-            password = os.getenv("ELASTIC_PASSWORD", "ChangemeSecurePass2026!")
-            url = f"http://{kibana_host}:{kibana_port}/api/detection_engine/rules"
+            url = f"{self.es.kibana_base_url}/api/detection_engine/rules"
+            headers, basic_auth = self.es.get_kibana_auth_headers()
 
-            async with httpx.AsyncClient(timeout=20.0, verify=False) as client:
+            async with httpx.AsyncClient(timeout=20.0, verify=self.es.kibana_ssl_verify) as client:
                 resp = await client.post(
                     url,
-                    auth=(user, password),
-                    headers={"kbn-xsrf": "true", "Content-Type": "application/json"},
+                    auth=basic_auth,
+                    headers=headers,
                     json=kibana_payload,
                 )
                 if resp.status_code in (200, 201):
@@ -1050,4 +1047,168 @@ class DetectionRuleCurator:
             "deployed_count": succeeded,
             "catalog_path": str(catalog_path.relative_to(REPO_ROOT)),
             "rules": deployed_results,
+        }
+
+    @staticmethod
+    def build_threat_intel_match_rule_payload(
+        rule_id: str = "jarvis-threat-intel-ip-indicator-match",
+        interval: str = "5m",
+        from_window: str = "now-6m",
+    ) -> Dict[str, Any]:
+        """Build a native Kibana 8.x `threat_match` rule joining live network/endpoint traffic against CTI IOCs."""
+        return {
+            "rule_id": rule_id,
+            "name": "[Jarvis] Threat Intel IP Indicator Match (UniFi, Sysmon & Linux Fleet)",
+            "description": (
+                "Continuous Elastic Security threat_match detection rule joining live UniFi firewall "
+                "(logs-network.unifi-*), Windows Sysmon (winlogbeat-*), and Linux/Proxmox "
+                "(filebeat-*, auditbeat-*) network activity against active CTI IP indicators "
+                "ingested into logs-threat_intel.indicators-* (abuse.ch Feodo Tracker, URLhaus, CTI RSS)."
+            ),
+            "type": "threat_match",
+            "language": "kuery",
+            "index": [
+                "logs-network.unifi-*",
+                "winlogbeat-*",
+                "filebeat-*",
+                "auditbeat-*",
+            ],
+            "query": "source.ip:* or destination.ip:*",
+            "threat_index": [
+                "logs-threat_intel.indicators-*",
+            ],
+            "threat_indicator_path": "threat.indicator",
+            "threat_language": "kuery",
+            "threat_query": (
+                'event.kind:"enrichment" and event.type:"indicator" '
+                'and threat.indicator.ip:* '
+                'and not threat.disposition:("false_positive" or "expired" or "revoked")'
+            ),
+            "threat_mapping": [
+                {
+                    "entries": [
+                        {
+                            "field": "source.ip",
+                            "type": "mapping",
+                            "value": "threat.indicator.ip",
+                        }
+                    ]
+                },
+                {
+                    "entries": [
+                        {
+                            "field": "destination.ip",
+                            "type": "mapping",
+                            "value": "threat.indicator.ip",
+                        }
+                    ]
+                },
+            ],
+            "severity": "high",
+            "risk_score": 73,
+            "interval": interval,
+            "from": from_window,
+            "max_signals": 100,
+            "enabled": True,
+            "tags": [
+                "Jarvis-Curated",
+                "Threat-Intel",
+                "Rule Type: Threat Match",
+                "Domain: Network",
+                "Domain: Endpoint",
+            ],
+            "threat": [
+                {
+                    "framework": "MITRE ATT&CK",
+                    "tactic": {
+                        "id": "TA0011",
+                        "name": "Command and Control",
+                        "reference": "https://attack.mitre.org/tactics/TA0011/",
+                    },
+                    "technique": [
+                        {
+                            "id": "T1071",
+                            "name": "Application Layer Protocol",
+                            "reference": "https://attack.mitre.org/techniques/T1071/",
+                        }
+                    ],
+                }
+            ],
+        }
+
+    async def deploy_threat_intel_match_rule(
+        self,
+        deploy_to_kibana: bool = True,
+        interval: str = "5m",
+        from_window: str = "now-6m",
+    ) -> Dict[str, Any]:
+        """Stage and deploy the native Kibana `threat_match` CTI indicator rule as Detection-as-Code."""
+        self.tuned_dir.mkdir(parents=True, exist_ok=True)
+        self.deployed_dir.mkdir(parents=True, exist_ok=True)
+
+        payload = self.build_threat_intel_match_rule_payload(
+            interval=interval,
+            from_window=from_window,
+        )
+        file_stem = "jarvis_threat_intel_ip_match"
+        tuned_path = self.tuned_dir / f"{file_stem}.json"
+        tuned_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+        kibana_status: Dict[str, Any] = {"deployed": False}
+        if deploy_to_kibana:
+            url = f"{self.es.kibana_base_url}/api/detection_engine/rules"
+            headers, basic_auth = self.es.get_kibana_auth_headers()
+
+            async with httpx.AsyncClient(timeout=20.0, verify=self.es.kibana_ssl_verify) as client:
+                resp = await client.post(
+                    url,
+                    auth=basic_auth,
+                    headers=headers,
+                    json=payload,
+                )
+                if resp.status_code in (200, 201):
+                    kibana_status = {
+                        "deployed": True,
+                        "action": "created",
+                        "status_code": resp.status_code,
+                        "rule_id": payload["rule_id"],
+                    }
+                    deployed_path = self.deployed_dir / f"{file_stem}.json"
+                    deployed_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+                elif resp.status_code == 409:
+                    put_resp = await client.put(
+                        url,
+                        auth=basic_auth,
+                        headers=headers,
+                        json=payload,
+                    )
+                    if put_resp.status_code in (200, 201):
+                        kibana_status = {
+                            "deployed": True,
+                            "action": "updated",
+                            "status_code": put_resp.status_code,
+                            "rule_id": payload["rule_id"],
+                        }
+                        deployed_path = self.deployed_dir / f"{file_stem}.json"
+                        deployed_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+                    else:
+                        kibana_status = {
+                            "deployed": False,
+                            "status_code": put_resp.status_code,
+                            "error": put_resp.text[:300],
+                        }
+                else:
+                    kibana_status = {
+                        "deployed": False,
+                        "status_code": resp.status_code,
+                        "error": resp.text[:300],
+                    }
+
+        return {
+            "status": "success" if (not deploy_to_kibana or kibana_status.get("deployed")) else "error",
+            "rule_name": payload["name"],
+            "rule_id": payload["rule_id"],
+            "rule_type": payload["type"],
+            "tuned_file": str(tuned_path.relative_to(REPO_ROOT)),
+            "kibana_deployment": kibana_status,
         }

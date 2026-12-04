@@ -1,0 +1,70 @@
+{
+  "rule_id": "jarvis-threat-intel-ip-indicator-match",
+  "name": "[Jarvis] Threat Intel IP Indicator Match (UniFi, Sysmon & Linux Fleet)",
+  "description": "Continuous Elastic Security threat_match detection rule joining live UniFi firewall (logs-network.unifi-*), Windows Sysmon (winlogbeat-*), and Linux/Proxmox (filebeat-*, auditbeat-*) network activity against active CTI IP indicators ingested into logs-threat_intel.indicators-* (abuse.ch Feodo Tracker, URLhaus, CTI RSS).",
+  "type": "threat_match",
+  "language": "kuery",
+  "index": [
+    "logs-network.unifi-*",
+    "winlogbeat-*",
+    "filebeat-*",
+    "auditbeat-*"
+  ],
+  "query": "source.ip:* or destination.ip:*",
+  "threat_index": [
+    "logs-threat_intel.indicators-*"
+  ],
+  "threat_indicator_path": "threat.indicator",
+  "threat_language": "kuery",
+  "threat_query": "event.kind:\"enrichment\" and event.type:\"indicator\" and threat.indicator.ip:* and not threat.disposition:(\"false_positive\" or \"expired\" or \"revoked\")",
+  "threat_mapping": [
+    {
+      "entries": [
+        {
+          "field": "source.ip",
+          "type": "mapping",
+          "value": "threat.indicator.ip"
+        }
+      ]
+    },
+    {
+      "entries": [
+        {
+          "field": "destination.ip",
+          "type": "mapping",
+          "value": "threat.indicator.ip"
+        }
+      ]
+    }
+  ],
+  "severity": "high",
+  "risk_score": 73,
+  "interval": "5m",
+  "from": "now-6m",
+  "max_signals": 100,
+  "enabled": true,
+  "tags": [
+    "Jarvis-Curated",
+    "Threat-Intel",
+    "Rule Type: Threat Match",
+    "Domain: Network",
+    "Domain: Endpoint"
+  ],
+  "threat": [
+    {
+      "framework": "MITRE ATT&CK",
+      "tactic": {
+        "id": "TA0011",
+        "name": "Command and Control",
+        "reference": "https://attack.mitre.org/tactics/TA0011/"
+      },
+      "technique": [
+        {
+          "id": "T1071",
+          "name": "Application Layer Protocol",
+          "reference": "https://attack.mitre.org/techniques/T1071/"
+        }
+      ]
+    }
+  ]
+}

@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 import os
 from pathlib import Path
 import time
+from urllib.parse import quote
 import uuid
 from typing import Any, Dict, List, Optional
 
@@ -130,12 +131,15 @@ class JarvisWorkspaceStateManager:
         auto_heal_actions: List[Dict[str, Any]] = []
 
         # ------------------------------------------------------------------
-        # DROP 1: Log Ingestion Pipeline (.1 UniFi & .10 Workstation-01 Sysmon -> .209)
+        # DROP 1: Log Ingestion Pipeline (.1 UniFi, .10 Sysmon & Linux Fleet -> .209)
         # ------------------------------------------------------------------
         unifi_1h_count = 0
         unifi_7d_count = 0
         sysmon_1h_count = 0
         sysmon_7d_count = 0
+        linux_1h_count = 0
+        linux_7d_count = 0
+        linux_active_hosts: List[str] = []
         try:
             u_1h = await client.count(
                 index="logs-network.unifi-*",
@@ -164,10 +168,37 @@ class JarvisWorkspaceStateManager:
         except Exception:
             pass
 
+        try:
+            l_1h = await client.count(
+                index="filebeat-*,auditbeat-*",
+                query={"range": {"@timestamp": {"gte": "now-1h", "lte": "now"}}},
+            )
+            linux_1h_count = int(l_1h.get("count", 0))
+            l_7d = await client.count(
+                index="filebeat-*,auditbeat-*",
+                query={"range": {"@timestamp": {"gte": "now-7d", "lte": "now"}}},
+            )
+            linux_7d_count = int(l_7d.get("count", 0))
+            l_hosts = await client.search(
+                index="filebeat-*,auditbeat-*",
+                size=0,
+                query={"range": {"@timestamp": {"gte": "now-24h", "lte": "now"}}},
+                aggs={"linux_hosts": {"terms": {"field": "host.name", "size": 15}}},
+            )
+            linux_active_hosts = [
+                str(b.get("key"))
+                for b in l_hosts.get("aggregations", {}).get("linux_hosts", {}).get("buckets", [])
+                if b.get("key")
+            ]
+        except Exception:
+            pass
+
         unifi_epm_curr = round(unifi_1h_count / 60.0, 1)
         unifi_epm_7d = round(unifi_7d_count / (7 * 24 * 60.0), 1) or GOLDEN_BASELINES["unifi_events_per_min_nominal"]
         sysmon_epm_curr = round(sysmon_1h_count / 60.0, 1)
         sysmon_epm_7d = round(sysmon_7d_count / (7 * 24 * 60.0), 1) or GOLDEN_BASELINES["sysmon_events_per_min_nominal"]
+        linux_epm_curr = round(linux_1h_count / 60.0, 1)
+        linux_epm_7d = round(linux_7d_count / (7 * 24 * 60.0), 1)
 
         is_night = self.is_workstation_night_window(now_local)
         workstation_sleeping = (sysmon_1h_count == 0)
@@ -187,6 +218,12 @@ class JarvisWorkspaceStateManager:
             if (workstation_sleeping and is_night)
             else ("Active Stream" if not workstation_sleeping else "Idle / Powered Off")
         )
+        linux_hosts_label = ", ".join(linux_active_hosts) if linux_active_hosts else "No hosts reporting (24h)"
+        linux_state_label = (
+            "Healthy"
+            if linux_1h_count > 0
+            else ("Quiet" if linux_7d_count > 0 else "Standby")
+        )
 
         drop_logs = {
             "id": "logs",
@@ -199,6 +236,10 @@ class JarvisWorkspaceStateManager:
             "unifi_golden_nominal": GOLDEN_BASELINES["unifi_events_per_min_nominal"],
             "sysmon_epm_current": sysmon_epm_curr,
             "sysmon_epm_7d_rolling": sysmon_epm_7d,
+            "linux_epm_current": linux_epm_curr,
+            "linux_epm_7d_rolling": linux_epm_7d,
+            "linux_1h_count": linux_1h_count,
+            "linux_active_hosts": linux_active_hosts,
             "workstation_night_mode_active": is_night,
             "workstation_status": workstation_state_label,
             "rows": [
@@ -213,6 +254,12 @@ class JarvisWorkspaceStateManager:
                     "baseline": f"Golden: {GOLDEN_BASELINES['sysmon_events_per_min_nominal']}/m (Awake)",
                     "current": f"{sysmon_epm_curr} evt/min • {workstation_state_label}",
                     "state": "Night Mode" if (workstation_sleeping and is_night) else "Healthy",
+                },
+                {
+                    "name": "Linux & Proxmox Fleet (filebeat-* / auditbeat-*)",
+                    "baseline": f"Active 24h ({len(linux_active_hosts)}): {linux_hosts_label}",
+                    "current": f"{linux_epm_curr} evt/min ({linux_1h_count:,} last 1h)",
+                    "state": linux_state_label,
                 },
                 {
                     "name": "Logstash 8.17.0 & MaxMind GeoIP Enrichment (.209)",
@@ -686,7 +733,7 @@ class JarvisWorkspaceStateManager:
         total_24h_events = 0
         try:
             cnt_res = await client.count(
-                index="logs-network.unifi-*,winlogbeat-*",
+                index="logs-network.unifi-*,winlogbeat-*,filebeat-*,auditbeat-*",
                 query={"range": {"@timestamp": {"gte": f"now-{hours_back}h", "lte": "now"}}},
             )
             total_24h_events = int(cnt_res.get("count", 0))
@@ -797,19 +844,72 @@ class JarvisWorkspaceStateManager:
                     }
                 },
             )
+            kibana_host = os.getenv("KIBANA_HOST") or os.getenv("ELASTIC_HOST", "10.0.0.20")
+            kibana_port = os.getenv("KIBANA_PORT", "5601")
+            kibana_scheme = "https" if os.getenv("KIBANA_USE_SSL", "false").lower() == "true" else "http"
+            kibana_base = f"{kibana_scheme}://{kibana_host}:{kibana_port}"
+
             for h in sig_res.get("hits", {}).get("hits", []):
                 src = h.get("_source", {})
-                rule_info = src.get("kibana", {}).get("alert", {}).get("rule", {}) or src.get("rule", {})
+                alert_id = h.get("_id", "")
+                alert_uuid = src.get("kibana.alert.uuid") or alert_id
+                nested_rule = src.get("kibana", {}).get("alert", {}).get("rule", {}) or src.get("rule", {})
+
+                rule_name = (
+                    src.get("kibana.alert.rule.name")
+                    or nested_rule.get("name")
+                    or src.get("message", "Kibana Detection Alert")
+                )
+                severity = (
+                    src.get("kibana.alert.severity")
+                    or src.get("kibana.alert.rule.severity")
+                    or nested_rule.get("severity")
+                    or src.get("event", {}).get("severity_label")
+                    or "HIGH"
+                ).upper()
+
+                # Extract MITRE tactic from Kibana flat threat array if present
+                tactics: List[str] = []
+                for th in src.get("kibana.alert.rule.threat") or []:
+                    if isinstance(th, dict):
+                        t_name = th.get("tactic", {}).get("name")
+                        if t_name and t_name not in tactics:
+                            tactics.append(t_name)
+                mitre_tactic = " / ".join(tactics) if tactics else nested_rule.get("threat_tactic", "Detection Signal")
+
+                # Extract helpful context for both process and non-process (e.g. registry/USB) alerts
+                proc_name = src.get("process", {}).get("name") or src.get("process", {}).get("executable", "")
+                cmd_line = src.get("process", {}).get("command_line", "")
+                reg_strings = src.get("registry", {}).get("data", {}).get("strings") or []
+                reg_detail = ", ".join(str(x) for x in reg_strings) if reg_strings else src.get("registry", {}).get("path", "")
+                alert_reason = src.get("kibana.alert.reason") or reg_detail or cmd_line
+
+                is_drill = src.get("event", {}).get("dataset") == "jarvis.purple_team_alert"
+                if is_drill:
+                    q_enc = quote(f'_id:"{alert_id}"', safe="")
+                    kibana_url = f"{kibana_base}/app/discover#/?_a=(query:(language:kuery,query:'{q_enc}'))"
+                else:
+                    q_enc = quote(f'kibana.alert.uuid:"{alert_uuid}"', safe="")
+                    kibana_url = (
+                        f"{kibana_base}/app/security/alerts"
+                        f"?_g=(refreshInterval:(pause:!t,value:60000),time:(from:now-7d,to:now))"
+                        f"&_a=(query:(language:kuery,query:'{q_enc}'))"
+                    )
+
                 detection_alerts.append(
                     {
-                        "alert_id": h.get("_id"),
+                        "alert_id": alert_id,
+                        "alert_uuid": alert_uuid,
                         "timestamp": src.get("@timestamp"),
-                        "rule_name": rule_info.get("name") or src.get("message", "Kibana Detection Alert"),
-                        "severity": (rule_info.get("severity") or src.get("event", {}).get("severity_label") or "HIGH").upper(),
+                        "rule_name": rule_name,
+                        "severity": severity,
                         "host": src.get("host", {}).get("name", "Workstation-01"),
-                        "process_name": src.get("process", {}).get("name", ""),
-                        "command_line": src.get("process", {}).get("command_line", ""),
-                        "mitre_tactic": rule_info.get("threat_tactic", "Execution"),
+                        "process_name": proc_name,
+                        "command_line": cmd_line,
+                        "details": alert_reason,
+                        "mitre_tactic": mitre_tactic,
+                        "kibana_url": kibana_url,
+                        "is_drill": is_drill,
                     }
                 )
         except Exception:

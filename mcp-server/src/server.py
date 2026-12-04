@@ -110,7 +110,7 @@ async def get_cluster_health() -> Dict[str, Any]:
 )
 async def search_security_events(
     query: Annotated[str, Field(description="Lucene query string (e.g. 'event.action: firewall-drop' or 'process.name: powershell.exe')")],
-    index_pattern: Annotated[str, Field(description="Index or Data Stream pattern to search (e.g. 'logs-network.*', 'logs-endpoint.*', 'winlogbeat*')")] = "logs-*,winlogbeat*",
+    index_pattern: Annotated[str, Field(description="Index or Data Stream pattern to search (e.g. 'logs-network.*', 'winlogbeat-*', 'filebeat-*', 'auditbeat-*')")] = "logs-*,winlogbeat-*,filebeat-*,auditbeat-*",
     hours_back: Annotated[int, Field(description="How many hours back from now to search")] = 24,
     limit: Annotated[int, Field(description="Maximum number of hits to return (max 100)")] = 20,
 ) -> Dict[str, Any]:
@@ -230,7 +230,7 @@ async def investigate_indicator(
 
     try:
         response = await client.search(
-            index="logs-*,winlogbeat*",
+            index="logs-*,winlogbeat-*,filebeat-*,auditbeat-*",
             query=query,
             size=30,
             sort=[{"@timestamp": {"order": "desc"}}],

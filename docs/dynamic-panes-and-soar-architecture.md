@@ -30,8 +30,9 @@ Built on the **Model Context Protocol Apps Specification (SEP-1865)** inside **G
    * Even when the workspace morphs between Analyst Triage and Detection Engineering, the top HUD bar remains deterministically wired to live MCP metrics (`CONCORD // PULSE` heartbeat, `ELASTIC 8.17` shard health, `PROXMOX VE` CPU/ZFS headroom, `OLLAMA GPU` tok/s, `P0/P1 SIGNALS`, `SOAR QUEUE`, and `RAINDROP POND %`)—guaranteeing that an LLM never summarizes away an active critical alert.
 2. **Direct Zero-LLM Tool Execution (`tools/call`):**
    * Clicking operational buttons (`APPROVE`, `ROLLBACK`, `LOCK & BLOCK`, `SAMPLE & AUTO-HEAL`, `ATOMIC DRILL`) invokes FastMCP tools over JSON-RPC in milliseconds without waiting for an LLM round-trip.
-3. **One-Click AI Uplink (`ui/update-model-context` & `ui/message`):**
+3. **One-Click AI Uplink & Elastic Alert Deep-Links (`ui/update-model-context`, `ui/message`, `ui/open-link`):**
    * Clicking **`AI UPLINK`** or **`CO-TUNE`** on any attacker IP, CVE, detection rule, or Raindrop subsystem attaches the structured JSON telemetry directly to the Antigravity chat conversation for collaborative engineering.
+   * Live Kibana Detection Engine alerts (`.alerts-security.alerts-*` across all severities, including the native CTI `threat_match` rule) include a **`↗ OPEN IN ELASTIC`** button that opens the exact filtered alert in Kibana (`https://10.0.0.20:5601/app/security/alerts?...`).
 
 ---
 
@@ -39,8 +40,8 @@ Built on the **Model Context Protocol Apps Specification (SEP-1865)** inside **G
 
 In security operations, **silent telemetry failure or degraded local AI inference is more dangerous than a loud alert.** Lens 05 visualizes four core subsystems as holographic raindrops in a subspace pond:
 
-1. **Drop 1 — Log Ingestion Pipeline (`logs-network.unifi-*` & `winlogbeat-*`):**
-   * Compares live events/minute against a 7-day rolling baseline and golden thresholds.
+1. **Drop 1 — Log Ingestion Pipeline (`logs-network.unifi-*`, `winlogbeat-*`, `filebeat-*`, & `auditbeat-*`):**
+   * Compares live events/minute across UniFi firewall telemetry, Windows Sysmon (`Workstation-01`), and the Linux/Proxmox fleet (`orchestrator`, `pve`, `fileshare`) against 7-day rolling baselines and golden thresholds.
    * **Workstation Night-Mode Guard (`22:00 – 07:00 Local`):** Automatically recognizes when `Workstation-01` powers down overnight, transitioning the Sysmon stream to `Sleeping (Expected Night Mode)` instead of triggering a false-positive dead-stream alarm.
 2. **Drop 2 — Local Ollama GPU Inference Baseline (`NVIDIA GTX 1070 8GB`):**
    * Tracks `llama3.2:3b` (Golden $\ge 90.0$ tok/s; live verified `111.5–125.7 tok/s`) and `qwen3.5:9b` (Golden $\ge 10.0$ tok/s).
@@ -78,3 +79,11 @@ Because analyst workstations power off overnight, `jarvis_pulse.py` runs 24/7 as
 * **Every 15m (Perimeter SOAR Loop):** Runs `soar_run_autonomous_sweep` against inbound UniFi firewall drop surges.
 * **Every 6h (Hygiene Loop):** Syncs asset inventory and ingests bulk Abuse.ch IOCs + 40+ CTI RSS feeds with 90-day retroactive SIEM matching.
 * **Daily @ 06:45 AM (Morning Brief Compiler):** Runs CISA KEV + NVD CPE vulnerability correlation and synthesizes the **07:00 AM Morning Brief** via local `llama3.2:3b` so it is waiting in Elasticsearch the instant the operator opens Antigravity.
+
+---
+
+## 6. End-to-End `TLSv1.3` Transport Security & Least-Privilege Agent Guardrails
+
+* **Internal Jarvis Root CA (`docker/core-siem/enable-tls.sh` & `docker-compose.tls.yml`):** Mints SAN-pinned certificates via `elasticsearch-certutil` for Elasticsearch (`9200`) and Kibana (`5601`), securing Elasticsearch, Kibana, Logstash (`pipeline-tls/99-outputs.conf`), FastMCP, and all endpoint Beats (`Winlogbeat`, `Filebeat`, `Auditbeat`) over verified `TLSv1.3`.
+* **Least-Privilege `jarvis_mcp_agent` API Key (`mcp-server/src/client.py`):** Replaces `elastic` superuser credentials with a scoped API key that is strictly **read-only** on raw production security telemetry (`403 Forbidden` enforced on raw telemetry writes and `.security` reads), read+write only on Jarvis operational/audit indices (`logs-ai.*`, `logs-threat_intel.*`, `logs-soar.*`, `logs-jarvis.*`), and scoped to Kibana `feature_siem.all` via `Authorization: ApiKey`.
+* **Credential-Free Healthchecks:** Docker Compose healthchecks probe `https://localhost:9200/_cluster/health` with `--cacert` instead of passing `-u user:pass` on the CLI, keeping credentials out of Linux `auditd` `execve` telemetry.

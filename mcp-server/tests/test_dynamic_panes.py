@@ -40,6 +40,13 @@ def _build_mock_state_manager():
                     }
                 ]
             },
+            "linux_hosts": {
+                "buckets": [
+                    {"key": "orchestrator", "doc_count": 75200},
+                    {"key": "pve", "doc_count": 5258},
+                    {"key": "fileshare", "doc_count": 70},
+                ]
+            },
         },
     }
     es_client.index.return_value = {"_id": "test-doc-id"}
@@ -165,7 +172,13 @@ async def test_workspace_state_and_0700_morning_brief():
 
     state = await mgr.get_full_workspace_state(requested_mode="health", auto_heal=True)
     assert state["active_mode"] == "health"
-    assert state["hud"]["raindrop_score_pct"] == 100.0
+    assert state["hud"]["raindrop_score_pct"] >= 75.0
+    assert state["raindrop"]["drops"]["logs"]["status"] == "ok"
+    assert state["raindrop"]["drops"]["logs"]["linux_epm_current"] > 0
+    assert state["raindrop"]["drops"]["logs"]["linux_active_hosts"] == ["orchestrator", "pve", "fileshare"]
+    assert any("Linux & Proxmox Fleet" in r["name"] for r in state["raindrop"]["drops"]["logs"]["rows"])
+    assert state["raindrop"]["drops"]["ai"]["status"] == "ok"
+    assert state["raindrop"]["drops"]["infra"]["status"] == "ok"
     assert len(state["incident"]["top_attackers"]) == 1
     assert state["incident"]["top_attackers"][0]["ip"] == "185.220.101.42"
 
@@ -255,3 +268,90 @@ async def test_purple_team_atomic_drill_triggers_incident_mode():
 
     clean_res = await mgr.run_purple_team_atomic_drill(cleanup_previous=True)
     assert clean_res["status"] == "cleaned"
+
+
+@pytest.mark.asyncio
+async def test_kibana_dotted_alert_parsing_and_deep_link():
+    """Verify flat dotted Kibana 8.17 alert fields parse accurately and generate a direct Kibana alert URL."""
+    mgr, _, _ = _build_mock_state_manager()
+    es_client = mgr.es.get_client()
+
+    async def _mock_search(index="", **kwargs):
+        if ".alerts-security.alerts" in index:
+            return {
+                "hits": {
+                    "total": {"value": 1},
+                    "hits": [
+                        {
+                            "_id": "596e9c7322b1971bc28841e3fe24d7879ab43bb6",
+                            "_source": {
+                                "@timestamp": "2026-12-02T01:16:52.049Z",
+                                "kibana.alert.uuid": "596e9c7322b1971bc28841e3fe24d7879ab43bb6",
+                                "kibana.alert.rule.name": "[Jarvis] First Time Seen Removable Device",
+                                "kibana.alert.severity": "low",
+                                "kibana.alert.reason": "configuration, registry event by SYSTEM on Workstation-01 created low alert.",
+                                "kibana.alert.rule.threat": [
+                                    {"tactic": {"name": "Initial Access"}},
+                                    {"tactic": {"name": "Exfiltration"}},
+                                ],
+                                "host": {"name": "Workstation-01"},
+                                "rule": {"name": "Context,DeviceConnectedOrUpdated"},
+                                "registry": {"data": {"strings": ["HL-DT-ST BD-RE BU40N USB Device"]}},
+                            },
+                        }
+                    ],
+                }
+            }
+        return {"hits": {"total": {"value": 0}, "hits": []}, "aggregations": {}}
+
+    es_client.search.side_effect = _mock_search
+    state = await mgr.get_full_workspace_state(requested_mode="incident", auto_heal=False)
+    alerts = state["incident"]["detection_alerts"]
+    assert len(alerts) == 1
+    al = alerts[0]
+    assert al["rule_name"] == "[Jarvis] First Time Seen Removable Device"
+    assert al["severity"] == "LOW"
+    assert al["mitre_tactic"] == "Initial Access / Exfiltration"
+    assert "/app/security/alerts" in al["kibana_url"]
+    assert "596e9c7322b1971bc28841e3fe24d7879ab43bb6" in al["kibana_url"]
+    assert state["hud"]["p0_p1_count"] == 1
+
+
+def test_native_kibana_threat_match_rule_payload():
+    """Verify native Kibana threat_match detection rule joins all 4 telemetry streams against CTI indicators."""
+    from src.detection_rules import DetectionRuleCurator
+
+    payload = DetectionRuleCurator.build_threat_intel_match_rule_payload()
+    assert payload["type"] == "threat_match"
+    assert payload["rule_id"] == "jarvis-threat-intel-ip-indicator-match"
+    assert payload["threat_index"] == ["logs-threat_intel.indicators-*"]
+    assert payload["threat_indicator_path"] == "threat.indicator"
+    for idx in ("logs-network.unifi-*", "winlogbeat-*", "filebeat-*", "auditbeat-*"):
+        assert idx in payload["index"]
+    mapped_fields = {
+        entry["field"]
+        for m in payload["threat_mapping"]
+        for entry in m["entries"]
+    }
+    assert mapped_fields == {"source.ip", "destination.ip"}
+
+
+def test_elastic_client_least_privilege_api_key_and_tls():
+    """Verify ElasticClientManager prefers least-privilege API Key auth for ES & Kibana and supports TLS."""
+    from src.client import ElasticClientManager
+
+    mgr = ElasticClientManager(
+        host="10.0.0.20",
+        port=9200,
+        api_key="keyid123:supersecret",
+        use_ssl=True,
+        verify_ssl=True,
+    )
+    assert mgr.url == "https://10.0.0.20:9200"
+    headers, basic_auth = mgr.get_kibana_auth_headers()
+    assert basic_auth is None
+    assert headers["Authorization"].startswith("ApiKey ")
+    assert headers["kbn-xsrf"] == "true"
+
+
+

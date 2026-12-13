@@ -413,6 +413,19 @@
       await refreshWorkspaceState(false);
     }
 
+    async function allowlistBeaconLead(hostName, sourceIp, processName, destIp) {
+      const procPats = processName ? [processName] : ['*'];
+      const hostPats = [sourceIp, hostName].filter(Boolean);
+      await callJarvisTool('manage_beacon_allowlist', {
+        action: 'add',
+        destination_patterns: [destIp],
+        process_patterns: procPats,
+        host_patterns: hostPats.length ? hostPats : ['*'],
+        reason: `Allowlisted from Jarvis Photon Tactical Pane (${hostName || sourceIp} -> ${destIp})`
+      });
+      await refreshWorkspaceState(false);
+    }
+
     async function blockAttackerIp(ip) {
       await callJarvisTool('soar_block_wan_ip', {
         ip: ip,
@@ -532,7 +545,7 @@
         bodyEl.innerHTML = `
           <div class="grid-3">
             <div class="row-item"><div><div class="muted mono" style="font-size:10px;">24H TELEMETRY</div><strong class="mono" style="font-size:14px; color:var(--cyber-cyan)">${(mb.total_24h_events || 0).toLocaleString()}</strong></div></div>
-            <div class="row-item"><div><div class="muted mono" style="font-size:10px;">ACTIVE BLOCKS</div><strong class="mono" style="font-size:14px; color:var(--cyber-cyan)">${mb.autonomous_blocks_count || 0} ENFORCED</strong></div></div>
+            <div class="row-item"><div><div class="muted mono" style="font-size:10px;">ACTIVE BLOCKS // BEACONS</div><strong class="mono" style="font-size:14px; color:var(--cyber-cyan)">${mb.autonomous_blocks_count || 0} BLK • ${mb.beacon_high_crit_count || 0} BCN</strong></div></div>
             <div class="row-item"><div><div class="muted mono" style="font-size:10px;">AUTO-HEALS</div><strong class="mono" style="font-size:14px; color:var(--cyber-teal)">${mb.auto_heal_count || 0} EVENTS</strong></div></div>
           </div>
           <div class="row-item" style="margin-bottom:10px;">
@@ -552,6 +565,29 @@
         repEl.textContent = 'UNBUNDLES: EDR TRIAGE + THREAT INTEL';
         const attackers = (s.incident && s.incident.top_attackers) || [];
         const detAlerts = (s.incident && s.incident.detection_alerts) || [];
+        const beaconLeads = (s.incident && s.incident.beacon_leads) || [];
+
+        const beaconRows = beaconLeads.length ? beaconLeads.map(b => {
+          const isHigh = ['CRITICAL', 'HIGH'].includes(String(b.severity || '').toUpperCase());
+          const pillCls = isHigh ? 'pill pill-danger mono' : 'pill pill-warning mono';
+          const exfilPill = b.potential_exfiltration ? `<span class="pill pill-danger mono">⚠ EXFIL</span>` : '';
+          const procLabel = b.process_name ? `PROC: <strong>${b.process_name}</strong>` : 'PROC: <em>UNMANAGED / NETFLOW</em>';
+          return `
+          <div class="row-item" style="border-left:2px solid ${isHigh ? 'var(--cyber-magenta)' : 'var(--cyber-cyan)'};">
+            <div>
+              <strong class="mono" style="color:var(--cyber-cyan)">${b.host_name || b.source_ip} → ${b.destination_ip}:${b.destination_port}</strong>
+              <span class="${pillCls}">${b.severity} (${Number(b.final_score || 0).toFixed(2)})</span>
+              ${exfilPill}
+              <div class="muted mono" style="font-size:11px; margin-top:2px;">
+                ${procLabel} • PATTERN: ${(b.pattern || 'beacon').toUpperCase()} • CONNS: <strong>${b.connection_count || 0}</strong>
+              </div>
+            </div>
+            <div style="display:flex; gap:4px; flex-shrink:0;">
+              <button onclick="allowlistBeaconLead('${(b.host_name || '').replace(/'/g, "\\'")}', '${(b.source_ip || '').replace(/'/g, "\\'")}', '${(b.process_name || '').replace(/'/g, "\\'")}', '${(b.destination_ip || '').replace(/'/g, "\\'")}')">ALLOWLIST</button>
+              <button onclick="handoffToChat('Investigate C2 beacon lead ${b.host_name || b.source_ip} -> ${b.destination_ip}:${b.destination_port} (score ${b.final_score})', ${JSON.stringify(b).replace(/"/g, '&quot;')})">AI UPLINK</button>
+            </div>
+          </div>`;
+        }).join('') : `<div class="row-item muted mono">ZERO ACTIVE C2 BEACONING OR EXFILTRATION ANOMALIES IN 24H ROLLING WINDOW.</div>`;
 
         const alertRows = detAlerts.map(al => {
           const metaLine = al.command_line
@@ -598,7 +634,12 @@
 
         bodyEl.innerHTML = `
           ${alertRows ? `<div class="muted mono" style="margin-bottom:4px; font-size:10px; color:var(--cyber-magenta)">ACTIVE KIBANA &amp; ENDPOINT DETECTION SIGNALS (${detAlerts.length}):</div>${alertRows}` : ''}
-          <div style="display:flex; justify-content:space-between; align-items:center; margin:8px 0;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin:8px 0 4px;">
+            <span class="muted mono" style="font-size:10px; color:var(--cyber-cyan)">C2 BEACONING, JITTER (FFT) &amp; EXFILTRATION WATCH (${beaconLeads.length}):</span>
+            <button class="btn-primary" onclick="callJarvisTool('hunt_beacons', {hours_back: 24, generate_ai_triage: true}).then(() => refreshWorkspaceState(false))">📡 RUN BEACON HUNT</button>
+          </div>
+          ${beaconRows}
+          <div style="display:flex; justify-content:space-between; align-items:center; margin:10px 0 6px;">
             <span class="muted mono" style="font-size:10px;">EXTERNAL VECTORS CORRELATED ACROSS UNIFI (.1) &amp; CTI FEEDS:</span>
             <div style="display:flex; gap:4px;">
               <button class="btn-danger" onclick="callJarvisTool('run_purple_team_drill', {technique_id: 'T1003.001'}).then(() => { activeMode='incident'; refreshWorkspaceState(false); })">🎯 ATOMIC DRILL (T1003)</button>

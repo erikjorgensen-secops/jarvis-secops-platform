@@ -7,7 +7,7 @@ from elasticsearch import AsyncElasticsearch
 from dotenv import load_dotenv
 
 MCP_SERVER_ROOT = Path(__file__).resolve().parent.parent
-load_dotenv(MCP_SERVER_ROOT / ".env")
+load_dotenv(MCP_SERVER_ROOT / ".env", override=True)
 load_dotenv()
 
 

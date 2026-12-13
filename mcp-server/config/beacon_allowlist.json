@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "description": "Scoped false-positive allowlist for Jarvis Beacon Hunter. Rules match by (process/host + destination/domain/port) rather than blind global domains so unexpected processes abusing cloud/CDN domains still alert.",
+  "ignored_ports": [
+    {
+      "port": 123,
+      "transport": "udp",
+      "reason": "NTP time synchronization (inherently periodic)"
+    },
+    {
+      "port": 5353,
+      "transport": "udp",
+      "reason": "mDNS local service discovery"
+    }
+  ],
+  "scoped_rules": [
+    {
+      "id": "builtin-onedrive-sync",
+      "process_patterns": [
+        "onedrive.exe"
+      ],
+      "destination_patterns": [
+        "*.live.com",
+        "*.onedrive.com",
+        "*.microsoft.com",
+        "*.sharepoint.com"
+      ],
+      "host_patterns": [
+        "*"
+      ],
+      "reason": "Expected Microsoft OneDrive periodic cloud sync",
+      "created_at": "2026-12-05T00:00:00Z"
+    },
+    {
+      "id": "builtin-windows-update",
+      "process_patterns": [
+        "svchost.exe",
+        "wuauclt.exe",
+        "usocoreworker.exe"
+      ],
+      "destination_patterns": [
+        "*.windowsupdate.com",
+        "*.update.microsoft.com",
+        "*.delivery.mp.microsoft.com",
+        "*.wdcp.microsoft.com"
+      ],
+      "host_patterns": [
+        "*"
+      ],
+      "reason": "Expected Windows Update / Defender telemetry check-ins",
+      "created_at": "2026-12-05T00:00:00Z"
+    },
+    {
+      "id": "builtin-unifi-cloud",
+      "process_patterns": [
+        "*"
+      ],
+      "destination_patterns": [
+        "*.ui.com",
+        "*.ubnt.com"
+      ],
+      "host_patterns": [
+        "10.0.0.1"
+      ],
+      "reason": "Expected Ubiquiti UDR controller heartbeat",
+      "created_at": "2026-12-05T00:00:00Z"
+    },
+    {
+      "id": "builtin-proxmox-apt-ntp",
+      "process_patterns": [
+        "chronyd",
+        "systemd-timesyncd"
+      ],
+      "destination_patterns": [
+        "*"
+      ],
+      "host_patterns": [
+        "10.0.0.10",
+        "10.0.0.20",
+        "pve",
+        "orchestrator"
+      ],
+      "reason": "Expected Linux/Proxmox NTP daemon synchronization",
+      "created_at": "2026-12-05T00:00:00Z"
+    },
+    {
+      "id": "example-iot-mqtt-heartbeat",
+      "process_patterns": [
+        "*"
+      ],
+      "destination_patterns": [
+        "198.51.100.44"
+      ],
+      "host_patterns": [
+        "10.0.0.50"
+      ],
+      "reason": "Example scoped allowlist rule for a verified IoT device MQTT-over-TLS (8883) heartbeat",
+      "created_at": "2026-12-13T00:00:00Z"
+    }
+  ],
+  "dns_tunnel_allowlist_domains": [
+    "in-addr.arpa",
+    "ip6.arpa",
+    "local",
+    "lan",
+    "localdomain",
+    "home.arpa",
+    "dnsbl.spamhaus.org",
+    "zen.spamhaus.org",
+    "sophosxl.net",
+    "mcafee.com",
+    "akadns.net",
+    "cloudfront.net"
+  ]
+}

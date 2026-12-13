@@ -24,6 +24,7 @@ from typing import Any, Dict, Optional
 
 from src.ai_harness import AITaskHarness
 from src.asset_inventory import AssetInventoryManager
+from src.beacon_hunter import BeaconHunter
 from src.client import ElasticClientManager
 from src.detection_rules import DetectionRuleCurator
 from src.identity_osint import IdentityExposureMonitor
@@ -49,8 +50,10 @@ class JarvisPulseDaemon:
         self,
         state_manager: Optional[JarvisWorkspaceStateManager] = None,
         threat_feeds: Optional[ThreatFeedPipeline] = None,
+        beacon_hunter: Optional[BeaconHunter] = None,
         fast_interval_sec: int = 60,
         soar_interval_sec: int = 900,
+        beacon_interval_sec: int = 3600,
         hygiene_interval_sec: int = 21600,
         morning_compile_hour: int = 6,
         morning_compile_minute: int = 45,
@@ -116,19 +119,26 @@ class JarvisPulseDaemon:
                 identity_monitor=self.identity_monitor,
             )
 
+        self.beacon_hunter = beacon_hunter or BeaconHunter(
+            es_manager=self.es,
+            ai_harness=self.ai_harness,
+        )
         self.fast_interval_sec = fast_interval_sec
         self.soar_interval_sec = soar_interval_sec
+        self.beacon_interval_sec = beacon_interval_sec
         self.hygiene_interval_sec = hygiene_interval_sec
         self.morning_compile_hour = morning_compile_hour
         self.morning_compile_minute = morning_compile_minute
 
         self._last_soar_ts = -float("inf")
+        self._last_beacon_ts = -float("inf")
         self._last_hygiene_ts = -float("inf")
         self._last_morning_brief_date: Optional[str] = None
 
     async def run_single_cycle(
         self,
         run_soar_if_due: bool = True,
+        run_beacon_if_due: bool = False,
         run_hygiene_if_due: bool = False,
         force_morning_brief: bool = False,
     ) -> Dict[str, Any]:
@@ -162,6 +172,25 @@ class JarvisPulseDaemon:
                 cycle_report["soar_staged"] = soar_res.get("staged_for_approval_count", 0)
             except Exception as e:
                 logger.warning("Tier 2 SOAR sweep warning: %s", e)
+
+        # Tier 2B (Every 60m): Rolling 24h C2 Beaconing & DNS Tunneling Hunt
+        if run_beacon_if_due and (now_mono - self._last_beacon_ts >= self.beacon_interval_sec):
+            try:
+                bcn_res = await self.beacon_hunter.hunt_beacons(
+                    hours_back=24,
+                    min_connections=10,
+                    generate_ai_triage=True,
+                    persist_results=True,
+                )
+                dns_res = await self.beacon_hunter.hunt_dns_tunneling(hours_back=24)
+                self._last_beacon_ts = now_mono
+                cycle_report["tiers_executed"].append("tier2b_beacon_and_dns_hunt")
+                cycle_report["beacon_high_crit_count"] = bcn_res.get("high_or_critical_count", 0)
+                cycle_report["dns_tunnel_domains_flagged"] = sum(
+                    1 for d in dns_res.get("findings", []) if d.get("severity") in {"HIGH", "CRITICAL"}
+                )
+            except Exception as e:
+                logger.warning("Tier 2B Beacon hunt warning: %s", e)
 
         # Tier 3 (Every 6h): Threat Intel Feeds & Asset Inventory Sync
         if run_hygiene_if_due and (now_mono - self._last_hygiene_ts >= self.hygiene_interval_sec):
@@ -208,6 +237,7 @@ class JarvisPulseDaemon:
             try:
                 report = await self.run_single_cycle(
                     run_soar_if_due=True,
+                    run_beacon_if_due=True,
                     run_hygiene_if_due=True,
                 )
                 logger.info(

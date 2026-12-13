@@ -4,7 +4,15 @@ An asynchronous FastMCP server that connects AI assistants and multi-agent orche
 
 ---
 
-## 🛠️ Available MCP Tools (39 Tools + `ui://jarvis/pane.html` MCP App)
+## 🛠️ Available MCP Tools (43 Tools + `ui://jarvis/pane.html` MCP App)
+
+### 📡 C2 Beaconing, Jitter (FFT), Long Connections & DNS Tunneling (`logs-analytics.beacons-default`)
+| Tool Name | Parameters | Description |
+| :--- | :--- | :--- |
+| `hunt_beacons` | `hours_back`, `min_connections`, `min_span_minutes`, `include_internal`, `include_suppressed`, `top_n`, `generate_ai_triage` | Runs a RITA v5 (Bowley Skewness + relative MADM) + Radix-2 FFT jitter-resistant C2 beacon, exfiltration, and strobe hunt across NetFlow/IPFIX, Windows Sysmon EID 3, and Linux Auditbeat sockets with 30d rolling baselines and optional Ollama AI triage. |
+| `hunt_dns_tunneling` | `hours_back`, `min_queries`, `top_n` | Detects covert DNS tunneling, high-entropy subdomain exfiltration, DNS-cadence C2 beaconing, and RITA's *No Direct Connection* modifier across Sysmon EID 22 and central DNS logs (`logs-network.dns-*`). |
+| `hunt_long_connections` | `hours_back`, `single_session_min_sec`, `cumulative_min_sec`, `include_internal`, `top_n` | Identifies persistent long-lived external sessions (reverse shells, SSH/HTTPS tunnels) from NetFlow/IPFIX and Auditbeat socket durations. |
+| `manage_beacon_allowlist` | `action`, `destination_patterns`, `process_patterns`, `host_patterns`, `reason`, `rule_id` | Lists, adds, or removes scoped `(host/process, destination)` false-positive allowlist rules in `mcp-server/config/beacon_allowlist.json`. |
 
 ### 🪟 Dynamic Security Panes, Raindrop Baseline & 24/7 Jarvis Pulse (`logs-jarvis.workspace_state-default`)
 | Tool Name | Parameters | Description |

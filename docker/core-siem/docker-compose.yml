@@ -89,6 +89,7 @@ services:
       - "${UNIFI_SYSLOG_PORT:-514}:514/udp"
       - "${UNIFI_SYSLOG_PORT:-514}:514/tcp"
       - "${SYSMON_BEAT_PORT:-5044}:5044"
+      - "${NETFLOW_PORT:-2055}:2055/udp"
     networks:
       - jarvis-net
     deploy:

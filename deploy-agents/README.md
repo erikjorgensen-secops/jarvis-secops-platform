@@ -88,4 +88,15 @@ output.elasticsearch:
   api_key: "YOUR_ELASTIC_API_KEY_ID:SECRET"
 ```
 
-Both installers also accept `--elastic-scheme https` / `-ElasticScheme https` and `--ca-fingerprint` / `-CaFingerprint` when using a CA-chained certificate.
+Both installers also accept `--elastic-scheme https` / `-ElasticScheme https` and `--ca-fingerprint` / `-CaFingerprint` when using a CA-chained certificate. On Windows, `install-jarvis-windows.ps1` also supports `-CaCertPath` and automatically detects a `ca.crt` file placed alongside the script for zero-touch `TLSv1.3` onboarding.
+
+---
+
+## 5. 24/7 Jarvis Pulse Autonomous Daemon (`install-jarvis-pulse.sh`)
+
+Installs and enables `jarvis-pulse.service` on the Core SIEM / Orchestrator VM (`10.0.0.20`) inside an isolated `.venv` so the 60s Raindrop health & self-healing loop, 15m perimeter SOAR sweep, **60m C2 Beaconing & DNS Tunneling hunt**, 6h CTI feed sync, and 07:00 AM Morning Brief compiler run continuously while workstations sleep:
+
+```bash
+sudo bash ./deploy-agents/install-jarvis-pulse.sh /opt/jarvis/mcp-server
+journalctl -u jarvis-pulse -f
+```

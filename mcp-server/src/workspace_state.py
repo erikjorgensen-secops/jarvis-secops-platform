@@ -729,20 +729,39 @@ class JarvisWorkspaceStateManager:
         executed_blocks = [a for a in actions if a.get("status") == "executed"]
         pending_approvals = [a for a in actions if a.get("status") == "pending_approval"]
 
-        # Total 24h events across UniFi & Sysmon
+        # Total 24h events across UniFi, NetFlow & Endpoint Beats
         total_24h_events = 0
         try:
             cnt_res = await client.count(
-                index="logs-network.unifi-*,winlogbeat-*,filebeat-*,auditbeat-*",
+                index="logs-network.unifi-*,logs-network.netflow-*,winlogbeat-*,filebeat-*,auditbeat-*",
                 query={"range": {"@timestamp": {"gte": f"now-{hours_back}h", "lte": "now"}}},
             )
             total_24h_events = int(cnt_res.get("count", 0))
         except Exception:
             pass
 
+        # High/Critical C2 Beacon leads from the last 24h
+        beacon_high_crit_count = 0
+        try:
+            bcn_cnt = await client.count(
+                index="logs-analytics.beacons-default",
+                query={
+                    "bool": {
+                        "filter": [
+                            {"range": {"@timestamp": {"gte": f"now-{hours_back}h", "lte": "now"}}},
+                            {"terms": {"severity.keyword": ["CRITICAL", "HIGH"]}},
+                        ]
+                    }
+                },
+            )
+            beacon_high_crit_count = int(bcn_cnt.get("count", 0))
+        except Exception:
+            pass
+
         ai_brief_text = (
             f"07:00 AM Morning Brief: {total_24h_events:,} events processed over the last {hours_back}h. "
             f"{len(executed_blocks)} autonomous SOAR blocks active, {len(pending_approvals)} actions staged for human decision, "
+            f"{beacon_high_crit_count} high/critical C2 beacon leads, "
             f"and Raindrop Platform Baseline at {raindrop.get('overall_score_pct')}%."
         )
 
@@ -753,6 +772,7 @@ class JarvisWorkspaceStateManager:
                 f"- 24h Telemetry Processed: {total_24h_events:,} events\n"
                 f"- Overnight Autonomous Tier-1 WAN Blocks Active: {len(executed_blocks)}\n"
                 f"- Pending Human SOAR Approvals: {len(pending_approvals)}\n"
+                f"- High/Critical C2 Beaconing Anomalies (24h): {beacon_high_crit_count}\n"
                 f"- Raindrop Platform & AI Baseline Score: {raindrop.get('overall_score_pct')}% "
                 f"(Llama 3.2: {raindrop['drops']['ai']['llama3_2_3b_tok_s']} tok/s, "
                 f"ZFS Free: {raindrop['drops']['infra']['zfs_free_tb']} TB, "
@@ -781,6 +801,7 @@ class JarvisWorkspaceStateManager:
             "total_24h_events": total_24h_events,
             "autonomous_blocks_count": len(executed_blocks),
             "pending_approvals_count": len(pending_approvals),
+            "beacon_high_crit_count": beacon_high_crit_count,
             "auto_heal_count": raindrop.get("auto_heal_executed_count", 0),
             "raindrop_score_pct": raindrop.get("overall_score_pct", 100.0),
             "ai_executive_summary": ai_brief_text,
@@ -958,6 +979,37 @@ class JarvisWorkspaceStateManager:
         except Exception:
             pass
 
+        # 3B. Recent High/Critical C2 Beacon Leads (Lens 2 Tactical Hunt)
+        beacon_leads: List[Dict[str, Any]] = []
+        try:
+            bcn_res = await client.search(
+                index="logs-analytics.beacons-default",
+                size=6,
+                sort=[{"final_score": {"order": "desc"}}, {"@timestamp": {"order": "desc"}}],
+                query={"range": {"@timestamp": {"gte": "now-24h", "lte": "now"}}},
+            )
+            for h in bcn_res.get("hits", {}).get("hits", []):
+                s = h.get("_source", {})
+                if s.get("allowlisted"):
+                    continue
+                beacon_leads.append(
+                    {
+                        "finding_id": s.get("finding_id", h.get("_id")),
+                        "source_ip": s.get("source_ip"),
+                        "host_name": s.get("host_name"),
+                        "destination_ip": s.get("destination_ip"),
+                        "destination_port": s.get("destination_port"),
+                        "process_name": s.get("process_name", ""),
+                        "final_score": s.get("final_score", 0.0),
+                        "severity": s.get("severity", "INFO"),
+                        "pattern": s.get("pattern", "strict_beacon"),
+                        "potential_exfiltration": s.get("potential_exfiltration", False),
+                        "connection_count": s.get("connection_count", 0),
+                    }
+                )
+        except Exception:
+            pass
+
         # 4. Detection Engineering Rules Summary (Lens 3)
         base_rules_dir = Path(__file__).resolve().parent.parent.parent / "detection-rules"
         cand_files = sorted((base_rules_dir / "candidates").rglob("*.toml")) if (base_rules_dir / "candidates").exists() else []
@@ -1095,6 +1147,7 @@ class JarvisWorkspaceStateManager:
                 "total_drops_window": total_24h_drops,
                 "top_attackers": top_attackers[:6],
                 "detection_alerts": detection_alerts,
+                "beacon_leads": beacon_leads,
             },
             "engineering": {
                 "candidates_count": len(cand_files),

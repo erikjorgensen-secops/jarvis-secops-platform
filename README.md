@@ -5,7 +5,7 @@
 [![Proxmox VE](https://img.shields.io/badge/Proxmox_VE-Virtualization-E57000?style=for-the-badge&logo=proxmox&logoColor=white)](https://www.proxmox.com/)
 [![Ollama GPU](https://img.shields.io/badge/Ollama_GPU-Local_Inference-black?style=for-the-badge&logo=nvidia&logoColor=white)](https://ollama.ai/)
 [![Built in Antigravity](https://img.shields.io/badge/Built_in-Google_Antigravity-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://idx.dev/)
-[![Python Tests](https://img.shields.io/badge/Pytest-59_Passed_(100%25)-success?style=for-the-badge&logo=pytest&logoColor=white)](mcp-server/tests)
+[![Python Tests](https://img.shields.io/badge/Pytest-72_Passed_(100%25)-success?style=for-the-badge&logo=pytest&logoColor=white)](mcp-server/tests)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](LICENSE)
 
 An enterprise-grade, hybrid Security Operations (SecOps) platform that unifies perimeter firewall intelligence, endpoint telemetry, virtualization observability, threat intelligence & asset vulnerability management, and agentic AI incident triage into an air-gapped, zero-cloud architecture.
@@ -16,7 +16,8 @@ Built within **Google Antigravity** on **Elasticsearch 8.17**, **Logstash**, **K
 
 ## 🌟 Executive Summary & Architectural Highlights
 
-- **Perimeter Telemetry Streaming**: High-throughput syslog ingestion (UDP/TCP 514) from UniFi Dream Router (UDR) gateways, processing over **1.12 million firewall drops** with automated Grok parsing and MaxMind GeoIP / ASN enrichment.
+- **Perimeter & NetFlow/IPFIX Telemetry Streaming**: High-throughput syslog ingestion (UDP/TCP 514) plus UniFi Dream Router **NetFlow/IPFIX** (UDP `2055`) capturing allowed outbound LAN & IoT flows (`source.mac`, bytes, duration, MaxMind GeoIP/ASN) with automated 30-day ILM retention (`logs-network.netflow-default`).
+- **Native RITA v5 + FFT C2 Beaconing, Long Connections & DNS Tunneling Engine (`beacon_hunter.py`)**: Pure-Python statistical & signal-processing engine combining Bowley Skewness, relative MADM, Radix-2 FFT spectral peak SNR + CV (recovering 20–40% jittered implants), payload exfiltration asymmetry, DNS tunneling (unique subdomain cardinality + Shannon entropy + *No Direct Connection* modifier), Data-Stream-safe 30-day rolling baselines (`first_seen`, `host_prevalence`), endpoint process attribution, scoped allowlists, and local Ollama AI triage.
 - **Multi-OS Endpoint & Hypervisor Telemetry (`deploy-agents/`)**: Turnkey installers for Windows (**Microsoft Sysmon** + Winlogbeat capturing EIDs 1, 3, 11, 13, 22 + PowerShell 4104) and role-aware Linux/Proxmox hosts (**Filebeat + Auditbeat** capturing kernel `execve`, sockets, SSH/PAM, Docker container logs with SIEM feedback-loop exclusion, and Samba SMB audit logs).
 - **Detection-as-Code & Native CTI `threat_match`**: 3-stage pipeline evaluating **730+ upstream `elastic/detection-rules`** against live Elasticsearch `_field_caps`, deploying **26 active Kibana Detection Engine rules** — including a continuous real-time `threat_match` rule joining UniFi, Winlogbeat, Filebeat, and Auditbeat traffic against `logs-threat_intel.indicators-*`.
 - **End-to-End `TLSv1.3` & Least-Privilege Agent Guardrails**: Internal Jarvis Root CA (`docker/core-siem/enable-tls.sh` + `docker-compose.tls.yml`) securing Elasticsearch, Kibana, Logstash, FastMCP, and Beats over verified `TLSv1.3`, paired with a scoped `jarvis_mcp_agent` API key (strictly read-only on raw production telemetry with verified `403` write/security blocks).
@@ -24,7 +25,7 @@ Built within **Google Antigravity** on **Elasticsearch 8.17**, **Logstash**, **K
 - **Threat Intelligence & Behavioral Scoring**: Multi-feed reputation engine combining external intelligence (AbuseIPDB, VirusTotal) with local SIEM behavioral risk heuristics (0–100 score, horizontal port scan breadth, critical service targeting, Sysmon correlation).
 - **Autonomous SecOps Incident Triage**: Hands-off perimeter triage workflow analyzing attack spikes, categorizing threat actor profiles, and generating actionable drop/ban recommendations via local `llama3.2:3b` at **111.5 tok/s**.
 - **Dedicated Local GPU Acceleration**: Hardware PCIe passthrough to a dedicated Ollama VM powering sub-second local LLM inference (**111.5 tok/s**, 513ms warm latency) with zero external API dependencies or cloud data egress.
-- **Agentic AI Flight Recorder & MCP Server**: A standards-compliant **FastMCP** server providing autonomous security agents direct tool access (39 tools + `ui://jarvis/pane.html` MCP App) to the SIEM cluster while logging structured audit trails (`logs-ai.agent_tasks-default`) capturing reasoning tokens, throughput, and system health.
+- **Agentic AI Flight Recorder & MCP Server**: A standards-compliant **FastMCP** server providing autonomous security agents direct tool access (43 tools + `ui://jarvis/pane.html` MCP App) to the SIEM cluster while logging structured audit trails (`logs-ai.agent_tasks-default`) capturing reasoning tokens, throughput, and system health.
 - **EVE Photon Dynamic Security Panes & 24/7 Jarvis Pulse Daemon**: Unbundles traditional SIEM, SOAR, Vuln Management, Rule Engineering, and Pipeline Health consoles into a single translucent **Antigravity MCP App** (`open_jarvis_pane`) with 5 morphing Lenses, a Cyberpunk **Raindrop Baseline Pond** (Hybrid Pinned Golden + 7-Day Rolling Baseline with autonomous VRAM/TTL self-healing), and an always-on Proxmox service (`jarvis_pulse.py`) that compiles the 07:00 AM Morning Brief while workstations sleep.
 
 ---
@@ -34,20 +35,20 @@ Built within **Google Antigravity** on **Elasticsearch 8.17**, **Logstash**, **K
 ```mermaid
 flowchart TD
     subgraph Perimeter["Perimeter, Endpoint & Hypervisor Sources"]
-        UDR["Ubiquiti UniFi Dream Router\n(Firewall Drops & IPS/IDS)"]
+        UDR["Ubiquiti UniFi Dream Router\n(Firewall Drops, IPS/IDS & NetFlow/IPFIX)"]
         SYS["Windows 11 Workstations\n(Sysmon + Winlogbeat TLSv1.3)"]
         LIN["Linux & Proxmox Fleet\n(Filebeat + Auditbeat TLSv1.3\npve, orchestrator, fileshare SMB)"]
         PVE_HOST["Proxmox VE Host\n(VMs, LXCs, ZFS Pool)"]
     end
 
     subgraph Ingestion["Ingestion & Normalization Layer"]
-        LS["Logstash 8.17 Pipeline\n- Grok Syslog Parser\n- TLSv1.3 Output (action: create)\n- ECS Normalization"]
+        LS["Logstash 8.17 Pipeline\n- Grok Syslog + IPFIX NetFlow Parser\n- TLSv1.3 Output (action: create)\n- ECS Normalization & GeoIP/ASN"]
         IP["Elasticsearch Ingest Pipeline\n(unifi-firewall-ecs-geoip)"]
     end
 
     subgraph CoreSIEM["Core SIEM Cluster (Proxmox VM 100 — HTTPS TLSv1.3)"]
-        ES[("Elasticsearch 8.17 Cluster (HTTPS)\n- logs-network.unifi-default\n- winlogbeat-* / filebeat-* / auditbeat-*\n- logs-threat_intel.indicators-default\n- logs-ai.agent_tasks-default")]
-        KIB["Kibana 8.17 Analytics & Detection Engine (HTTPS)\n- 26 Active Detection Rules (incl. CTI threat_match)\n- UniFi Threat Map & Sysmon Process Tree\n- Active SOAR & AI Flight Recorder"]
+        ES[("Elasticsearch 8.17 Cluster (HTTPS)\n- logs-network.unifi-default / netflow-default\n- winlogbeat-* / filebeat-* / auditbeat-*\n- logs-analytics.beacons-* / beacon_baselines-*\n- logs-threat_intel.indicators-default\n- logs-ai.agent_tasks-default")]
+        KIB["Kibana 8.17 Analytics & Detection Engine (HTTPS)\n- 26 Active Detection Rules (incl. CTI threat_match)\n- NetFlow & C2 Beacon Hunter + UniFi Threat Map\n- Active SOAR & AI Flight Recorder"]
     end
 
     subgraph GPUCompute["Local GPU Compute Node (Proxmox VM 100)"]
@@ -56,11 +57,11 @@ flowchart TD
     end
 
     subgraph AgentLayer["Agentic AI & FastMCP Orchestration"]
-        MCP["Jarvis FastMCP Server\n(39 Tools + EVE Photon MCP App)\nScoped jarvis_mcp_agent API Key"]
+        MCP["Jarvis FastMCP Server\n(43 Tools + EVE Photon MCP App)\nScoped jarvis_mcp_agent API Key"]
         AI_AGENT["Autonomous AI Agents\n(Google Antigravity, Claude, Gemini)"]
     end
 
-    UDR -->|Syslog UDP/TCP 514| LS
+    UDR -->|Syslog 514 + NetFlow/IPFIX 2055| LS
     SYS -->|Beats TLSv1.3 9200| ES
     LIN -->|Beats TLSv1.3 9200| ES
     PVE_HOST -.->|REST API 8006| MCP
@@ -86,7 +87,7 @@ flowchart TD
 | **Warm Inference Latency** | **513 ms** | Sub-second threat triage without cloud API hops |
 | **Reasoning Model Support** | Native thinking extraction | Captures chain-of-thought traces (`qwen3.5:9b`) without payload truncation |
 | **SIEM Storage Efficiency** | **Elasticsearch Index Lifecycle** | Automated single-node data streams with rollover policies |
-| **Test Suite Reliability** | **59 / 59 Passing (100%)** | Full unit test coverage across MCP tools, SOAR guardrails, Dynamic Panes, Raindrop self-healing, TLS/API-key auth, `threat_match` rules, CPE semver filtering, Purple-Team drills, and AI harness |
+| **Test Suite Reliability** | **72 / 72 Passing (100%)** | Full unit & synthetic signal benchmark coverage across RITA+FFT C2 Beaconing, DNS Tunneling, MCP tools, SOAR guardrails, Dynamic Panes, Raindrop self-healing, TLS/API-key auth, `threat_match` rules, CPE semver filtering, Purple-Team drills, and AI harness |
 
 ---
 
@@ -152,10 +153,14 @@ The repository includes an interactive **EVE Photon Dynamic Security Panes MCP A
 
 ## 🛠️ FastMCP Server Tools Catalog
 
-The **Jarvis FastMCP Server** (`mcp-server/`) exposes **39 enterprise tools** and the **`ui://jarvis/pane.html` MCP App** to connected AI assistants:
+The **Jarvis FastMCP Server** (`mcp-server/`) exposes **43 enterprise tools** and the **`ui://jarvis/pane.html` MCP App** to connected AI assistants:
 
 | Category | Tool Name | Description |
 | :--- | :--- | :--- |
+| **C2 Beaconing & Exfil** | `hunt_beacons` | Runs RITA v5 (Bowley/MADM) + Radix-2 FFT jitter-resistant C2 beacon, exfiltration, and strobe hunts across NetFlow/IPFIX, Sysmon EID 3, and Auditbeat with optional Ollama AI triage. |
+| | `hunt_dns_tunneling` | Detects covert DNS tunneling, high-entropy Base32/hex subdomain exfiltration, DNS-cadence C2 beaconing, and RITA's *No Direct Connection* anomaly across Sysmon EID 22 & central DNS. |
+| | `hunt_long_connections` | Identifies persistent long-lived external sessions (reverse shells, SSH/HTTPS tunnels) from NetFlow/IPFIX & Auditbeat durations. |
+| | `manage_beacon_allowlist` | Lists, adds, or removes scoped `(host/process, destination)` false-positive allowlist rules in `mcp-server/config/beacon_allowlist.json`. |
 | **Dynamic Panes & Pulse** | `open_jarvis_pane` | Opens or morphs the translucent Jarvis Dynamic Security Sidecar Pane (`ui://jarvis/pane.html`) across 5 Lenses (`morning`, `incident`, `engineering`, `posture`, `health`). |
 | | `get_jarvis_workspace_state` | Fetches unified workspace telemetry across all 5 Lenses, Pinned HUD, and Raindrop Baseline. |
 | | `evaluate_raindrop_baseline` | Evaluates Lens 5 (The Raindrop Pond): compares Log Pipeline, Ollama GPU Baseline, Proxmox/ZFS, and Stack Patching against Hybrid Golden + 7d Rolling Baselines with Night-Mode Guard & Self-Healing. |
@@ -221,6 +226,7 @@ Once healthy:
 - **Elasticsearch**: `https://localhost:9200` (or `http://localhost:9200` without TLS override)
 - **Kibana**: `https://localhost:5601`
 - **Logstash Syslog Port**: UDP/TCP `514`
+- **Logstash NetFlow / IPFIX Port**: UDP `2055`
 - **Logstash Beats Port**: TCP `5044`
 
 ### 2. Onboard Windows, Linux & Proxmox Hosts (`deploy-agents/`)
@@ -248,7 +254,7 @@ docker exec -it jarvis-ollama-gpu ollama pull llama3.2:3b
 In the Kibana Web UI:
 1. Navigate to **Stack Management** $\rightarrow$ **Saved Objects**.
 2. Click **Import** in the upper-right corner.
-3. Upload `docker/core-siem/dashboards/unifi-threat-map.ndjson`, `sysmon-endpoint.ndjson`, `soar-active-response.ndjson`, `threat-intel-vuln-identity.ndjson`, or `ai-observability-flight-recorder.ndjson`.
+3. Upload `docker/core-siem/dashboards/beacon-hunter-netflow.ndjson`, `unifi-threat-map.ndjson`, `sysmon-endpoint.ndjson`, `soar-active-response.ndjson`, `threat-intel-vuln-identity.ndjson`, or `ai-observability-flight-recorder.ndjson` (or run `python scripts/setup_netflow_ilm_and_dashboard.py --apply` to configure 30-day NetFlow ILM, ECS templates, and import the Beacon Hunter dashboard automatically).
 
 ### 5. Run the FastMCP Server (Least-Privilege API Key + Verified TLS)
 ```bash
@@ -302,19 +308,20 @@ Output:
 platform linux -- Python 3.11+, pytest-9.1.1
 rootdir: /opt/jarvis/mcp-server
 configfile: pyproject.toml
-collected 59 items
+collected 72 items
 
-tests/test_ai_harness.py .........                                       [ 15%]
-tests/test_detection_rules.py .....                                      [ 23%]
-tests/test_dynamic_panes.py ..........                                   [ 40%]
-tests/test_mcp_tools.py ...                                              [ 45%]
-tests/test_ollama_tools.py ....                                          [ 52%]
-tests/test_proxmox_tools.py .....                                        [ 61%]
-tests/test_soar_engine.py ......                                         [ 71%]
-tests/test_threat_intel.py ...........                                   [ 89%]
+tests/test_ai_harness.py .........                                       [ 12%]
+tests/test_beacon_hunter.py .............                                [ 30%]
+tests/test_detection_rules.py .....                                      [ 37%]
+tests/test_dynamic_panes.py ..........                                   [ 51%]
+tests/test_mcp_tools.py ...                                              [ 55%]
+tests/test_ollama_tools.py ....                                          [ 61%]
+tests/test_proxmox_tools.py .....                                        [ 68%]
+tests/test_soar_engine.py ......                                         [ 76%]
+tests/test_threat_intel.py ...........                                   [ 91%]
 tests/test_threat_intel_pipeline.py ......                               [100%]
 
-============================= 59 passed in 1.90s ==============================
+============================= 72 passed in 2.02s ==============================
 ```
 
 ---

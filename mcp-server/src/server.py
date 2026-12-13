@@ -23,6 +23,7 @@ from src.vuln_scanner import AssetVulnerabilityScanner
 from src.identity_osint import IdentityExposureMonitor
 from src.soar_engine import SOAREngine
 from src.workspace_state import JarvisWorkspaceStateManager
+from src.beacon_hunter import BeaconHunter
 
 JARVIS_PANE_URI = "ui://jarvis/pane.html"
 JARVIS_PANE_META = {
@@ -59,6 +60,10 @@ soar_engine = SOAREngine(
     es_manager=es_manager,
     proxmox_manager=proxmox_manager,
     threat_intel=threat_intel,
+    ai_harness=ai_harness,
+)
+beacon_hunter = BeaconHunter(
+    es_manager=es_manager,
     ai_harness=ai_harness,
 )
 workspace_state = JarvisWorkspaceStateManager(
@@ -1197,6 +1202,116 @@ async def run_purple_team_drill(
         technique_id=technique_id,
         cleanup_previous=cleanup_previous,
     )
+
+
+@mcp.tool(
+    name="hunt_beacons",
+    description=(
+        "Run a RITA v5 + FFT jitter-resistant C2 beaconing, exfiltration, and strobe hunt across "
+        "UniFi NetFlow/IPFIX (all LAN & IoT devices), Windows Sysmon EID 3, and Linux Auditbeat sockets."
+    ),
+)
+async def hunt_beacons(
+    hours_back: Annotated[int, Field(description="Rolling lookback window in hours (default 24)")] = 24,
+    min_connections: Annotated[int, Field(description="Minimum connection count required to evaluate a pair")] = 10,
+    min_span_minutes: Annotated[float, Field(description="Minimum active span in minutes to reject short bursts")] = 30.0,
+    include_internal: Annotated[bool, Field(description="Include RFC 1918 east-west LAN traffic for lateral beaconing")] = False,
+    include_suppressed: Annotated[bool, Field(description="Include pairs suppressed by the scoped beacon allowlist")] = False,
+    top_n: Annotated[int, Field(description="Maximum top findings to return")] = 15,
+    generate_ai_triage: Annotated[bool, Field(description="Synthesize local Ollama AI triage on top un-suppressed anomalies")] = False,
+) -> Dict[str, Any]:
+    """Execute the Jarvis statistical RITA + FFT beacon hunt."""
+    return await beacon_hunter.hunt_beacons(
+        hours_back=hours_back,
+        min_connections=min_connections,
+        min_span_minutes=min_span_minutes,
+        include_internal=include_internal,
+        include_suppressed=include_suppressed,
+        top_n=top_n,
+        generate_ai_triage=generate_ai_triage,
+    )
+
+
+@mcp.tool(
+    name="hunt_dns_tunneling",
+    description=(
+        "Detect covert DNS tunneling, high-entropy subdomain exfiltration, and DNS-cadence C2 beaconing "
+        "across Windows Sysmon EID 22 and central DNS logs (`logs-network.dns-*`)."
+    ),
+)
+async def hunt_dns_tunneling(
+    hours_back: Annotated[int, Field(description="Lookback window in hours (default 24)")] = 24,
+    min_queries: Annotated[int, Field(description="Minimum DNS queries per registered domain")] = 15,
+    top_n: Annotated[int, Field(description="Maximum domain findings to return")] = 15,
+) -> Dict[str, Any]:
+    """Run DNS tunneling, Shannon entropy, and no-direct-connection correlation."""
+    return await beacon_hunter.hunt_dns_tunneling(
+        hours_back=hours_back,
+        min_queries=min_queries,
+        top_n=top_n,
+    )
+
+
+@mcp.tool(
+    name="hunt_long_connections",
+    description=(
+        "Identify persistent long-lived external network sessions (reverse shells, SSH/HTTPS tunnels) "
+        "from UniFi NetFlow/IPFIX and Auditbeat socket durations."
+    ),
+)
+async def hunt_long_connections(
+    hours_back: Annotated[int, Field(description="Lookback window in hours (default 24)")] = 24,
+    single_session_min_sec: Annotated[float, Field(description="Minimum single-flow duration in seconds (default 3600)")] = 3600.0,
+    cumulative_min_sec: Annotated[float, Field(description="Minimum cumulative 24h duration in seconds (default 14400)")] = 14400.0,
+    include_internal: Annotated[bool, Field(description="Include internal RFC 1918 sessions")] = False,
+    top_n: Annotated[int, Field(description="Maximum long connections to return")] = 15,
+) -> Dict[str, Any]:
+    """Identify long-lived persistent external sessions."""
+    return await beacon_hunter.hunt_long_connections(
+        hours_back=hours_back,
+        single_session_min_sec=single_session_min_sec,
+        cumulative_min_sec=cumulative_min_sec,
+        include_internal=include_internal,
+        top_n=top_n,
+    )
+
+
+@mcp.tool(
+    name="manage_beacon_allowlist",
+    description=(
+        "List, add, or remove scoped (host/process + destination) false-positive allowlist rules "
+        "used by the Jarvis Beacon Hunter (`mcp-server/config/beacon_allowlist.json`)."
+    ),
+)
+async def manage_beacon_allowlist(
+    action: Annotated[str, Field(description="Action to perform: 'list', 'add', or 'remove'")] = "list",
+    destination_patterns: Annotated[Optional[List[str]], Field(description="Destination IP/domain glob patterns for 'add'")] = None,
+    process_patterns: Annotated[Optional[List[str]], Field(description="Scoped process name patterns for 'add' (e.g. ['OneDrive.exe'])")] = None,
+    host_patterns: Annotated[Optional[List[str]], Field(description="Scoped host IP/name patterns for 'add' (default ['*'])")] = None,
+    reason: Annotated[str, Field(description="Analyst justification when adding a rule")] = "Analyst verified expected periodic traffic",
+    rule_id: Annotated[Optional[str], Field(description="Rule ID when removing (or custom ID when adding)")] = None,
+) -> Dict[str, Any]:
+    """Manage scoped beacon allowlist entries."""
+    act = action.strip().lower()
+    if act == "list":
+        return {"status": "ok", "allowlist": beacon_hunter.allowlist.get_all()}
+    if act == "add":
+        if not destination_patterns:
+            return {"status": "error", "error": "destination_patterns is required when action='add'"}
+        rule = beacon_hunter.allowlist.add_scoped_rule(
+            destination_patterns=destination_patterns,
+            process_patterns=process_patterns,
+            host_patterns=host_patterns,
+            reason=reason,
+            rule_id=rule_id,
+        )
+        return {"status": "added", "rule": rule}
+    if act == "remove":
+        if not rule_id:
+            return {"status": "error", "error": "rule_id is required when action='remove'"}
+        removed = beacon_hunter.allowlist.remove_scoped_rule(rule_id)
+        return {"status": "removed" if removed else "not_found", "rule_id": rule_id}
+    return {"status": "error", "error": f"Unknown action '{action}'. Use 'list', 'add', or 'remove'."}
 
 
 if __name__ == "__main__":

@@ -253,6 +253,65 @@ class AssetInventoryManager:
                 }
                 for h in ep_hosts
             ]
+
+            # 3. Auto-discover all active Beats endpoints (Winlogbeat, Filebeat, Auditbeat)
+            beats_endpoints: List[Dict[str, Any]] = []
+            try:
+                beats_res = await client.search(
+                    index="winlogbeat-*,filebeat-*,auditbeat-*",
+                    size=0,
+                    query={"range": {"@timestamp": {"gte": "now-7d", "lte": "now"}}},
+                    aggs={
+                        "hosts": {
+                            "terms": {"field": "host.name", "size": 25},
+                            "aggs": {
+                                "latest": {
+                                    "top_hits": {
+                                        "size": 1,
+                                        "sort": [{"@timestamp": {"order": "desc"}}],
+                                        "_source": ["host.name", "host.ip", "host.os", "agent.type", "agent.version", "tags"],
+                                    }
+                                }
+                            },
+                        }
+                    },
+                )
+                for bucket in beats_res.get("aggregations", {}).get("hosts", {}).get("buckets", []):
+                    hname = str(bucket.get("key", "")).strip()
+                    if not hname:
+                        continue
+                    hits = bucket.get("latest", {}).get("hits", {}).get("hits", [])
+                    src = hits[0].get("_source", {}) if hits else {}
+                    raw_ips = src.get("host", {}).get("ip", [])
+                    if isinstance(raw_ips, str):
+                        raw_ips = [raw_ips]
+                    # Pick primary LAN IPv4 (skip APIPA 169.254.x, loopback, Docker bridges, IPv6)
+                    lan_ip = ""
+                    for cand in raw_ips:
+                        c = str(cand)
+                        if ":" in c or c.startswith(("127.", "169.254.", "172.17.", "172.18.", "172.19.")):
+                            continue
+                        if c.startswith(("192.168.", "10.", "172.")):
+                            lan_ip = c
+                            break
+                    host_os = src.get("host", {}).get("os", {}) or {}
+                    agent = src.get("agent", {}) or {}
+                    beats_endpoints.append(
+                        {
+                            "hostname": hname,
+                            "ip": lan_ip,
+                            "os_name": host_os.get("name") or host_os.get("platform") or "Unknown",
+                            "os_family": host_os.get("family") or host_os.get("type") or "Unknown",
+                            "os_version": host_os.get("version") or "",
+                            "agent_type": agent.get("type") or "beats",
+                            "agent_version": agent.get("version") or "",
+                            "tags": src.get("tags") or [],
+                            "event_count": int(bucket.get("doc_count", 0)),
+                        }
+                    )
+            except Exception:
+                pass
+            telemetry_info["beats_endpoints"] = beats_endpoints
         except Exception:
             pass
 
@@ -326,8 +385,77 @@ class AssetInventoryManager:
             asset["last_synced"] = now_iso
             assets.append(asset)
 
+        # Auto-register any live Beats-monitored endpoints (Winlogbeat, Filebeat, Auditbeat) not yet in baseline
+        known_ips = {a.get("ip") for a in assets if a.get("ip")}
+        known_hostnames = {str(a.get("hostname", "")).lower().split(".")[0] for a in assets if a.get("hostname")}
+        for a in assets:
+            if a.get("name"):
+                for tok in str(a["name"]).lower().replace("(", " ").replace(")", " ").split():
+                    if tok in ("pve", "orchestrator", "Workstation-01"):
+                        known_hostnames.add(tok)
+
+        for ep in siem_data.get("beats_endpoints", []):
+            ep_host = str(ep.get("hostname", "")).strip()
+            ep_host_short = ep_host.lower().split(".")[0]
+            ep_ip = ep.get("ip", "")
+            if (ep_ip and ep_ip in known_ips) or (ep_host_short and ep_host_short in known_hostnames):
+                continue
+
+            is_windows = "windows" in str(ep.get("os_name", "")).lower() or ep.get("agent_type") == "winlogbeat"
+            is_samba = "samba" in ep.get("tags", []) or "fileshare" in ep_host_short
+            open_ports_info = await self.probe_host_ports(ep_ip) if (run_active_scan and ep_ip) else []
+            sources = [f"{ep.get('agent_type', 'beats')}-telemetry"]
+            if open_ports_info:
+                sources.append("active-lan-port-scan")
+
+            assets.append(
+                {
+                    "asset_id": f"endpoint-{ep_host_short}",
+                    "name": (
+                        f"Windows Endpoint ({ep_host})"
+                        if is_windows
+                        else (f"Samba File Server ({ep_host})" if is_samba else f"Linux Endpoint ({ep_host})")
+                    ),
+                    "ip": ep_ip or ep_host,
+                    "hostname": ep_host,
+                    "role": "endpoint-workstation" if is_windows else ("file-server" if is_samba else "linux-server"),
+                    "criticality": "high" if is_windows else "medium",
+                    "criticality_weight": 25 if is_windows else 20,
+                    "internet_facing": False,
+                    "vendor": "Microsoft" if is_windows else ("Samba" if is_samba else "Linux"),
+                    "product": (
+                        "Windows 11 / Sysmon / Winlogbeat"
+                        if is_windows
+                        else ("Samba SMB / Filebeat" if is_samba else f"{ep.get('os_name', 'Linux')} / {ep.get('agent_type', 'Beats')}")
+                    ),
+                    "version": ep.get("os_version") or ep.get("agent_version") or "active",
+                    "os_family": ep.get("os_name") or ep.get("os_family") or "Unknown",
+                    "cpe_patterns": (
+                        [
+                            "cpe:2.3:o:microsoft:windows_11_23h2:*:*:*:*:*:*:*:*",
+                            "cpe:2.3:a:microsoft:sysmon:*:*:*:*:*:*:*:*",
+                        ]
+                        if is_windows
+                        else []
+                    ),
+                    "search_keywords": ["Microsoft Windows 11", "Sysmon", "Winlogbeat"] if is_windows else ["Linux", "Samba" if is_samba else "Ubuntu"],
+                    "telemetry_events_ingested": ep.get("event_count", 0),
+                    "open_ports": [p["port"] for p in open_ports_info],
+                    "service_banners": [
+                        f"{p['port']}/{p['service']}" + (f" ({p['banner']})" if p.get("banner") else "")
+                        for p in open_ports_info
+                    ],
+                    "discovery_sources": sources,
+                    "status": "online",
+                    "last_synced": now_iso,
+                }
+            )
+            if ep_ip:
+                known_ips.add(ep_ip)
+            if ep_host_short:
+                known_hostnames.add(ep_host_short)
+
         # Probe any additional user-supplied IPs not already in baseline
-        known_ips = {a.get("ip") for a in assets}
         if run_active_scan and extra_ips:
             for extra_ip in extra_ips:
                 if extra_ip in known_ips:

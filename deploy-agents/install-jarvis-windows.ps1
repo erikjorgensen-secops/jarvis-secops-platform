@@ -29,6 +29,7 @@ param(
     [string]$ElasticUser = "elastic",
     [string]$ElasticPassword = "",
     [string]$ApiKey = "",
+    [string]$CaCertPath = "",
     [string]$CaFingerprint = "",
     [string]$WinlogbeatVersion = "8.17.0",
     [string]$SysmonConfigUrl = "https://raw.githubusercontent.com/SwiftOnSecurity/sysmon-config/master/sysmonconfig-export.xml",
@@ -51,7 +52,14 @@ function Write-Warn([string]$Msg) {
     Write-Host "[!] $Msg" -ForegroundColor Yellow
 }
 
-if ($CaFingerprint) {
+# Auto-detect ca.crt sitting next to this installer script if -CaCertPath wasn't passed
+if (-not $CaCertPath) {
+    $LocalCa = Join-Path $PSScriptRoot "ca.crt"
+    if (Test-Path $LocalCa) {
+        $CaCertPath = $LocalCa
+    }
+}
+if ($CaCertPath -or $CaFingerprint) {
     $ElasticScheme = "https"
 }
 $ElasticUrl = "${ElasticScheme}://${ElasticHost}:${ElasticPort}"
@@ -175,7 +183,16 @@ $AuthBlock = if ($ApiKey) {
 } else {
     "  username: `"$ElasticUser`"`n  password: `"$ElasticPassword`""
 }
-if ($CaFingerprint) {
+if ($CaCertPath) {
+    if (-not (Test-Path $CaCertPath)) {
+        throw "CA certificate not found at: $CaCertPath"
+    }
+    $TargetCaPath = Join-Path $WinlogbeatDir "ca.crt"
+    Copy-Item -Path $CaCertPath -Destination $TargetCaPath -Force
+    $YamlCaPath = $TargetCaPath -replace '\\', '/'
+    $AuthBlock = "$AuthBlock`n  ssl.certificate_authorities: [`"$YamlCaPath`"]"
+    Write-Ok "Installed Jarvis Root CA certificate to $TargetCaPath."
+} elseif ($CaFingerprint) {
     $AuthBlock = "$AuthBlock`n  ssl.ca_trusted_fingerprint: `"$CaFingerprint`""
 }
 
@@ -207,6 +224,7 @@ winlogbeat.event_logs:
 
 setup.template.settings:
   index.number_of_shards: 1
+  index.number_of_replicas: 0
 
 tags: ["jarvis-endpoint", "windows", "sysmon"]
 

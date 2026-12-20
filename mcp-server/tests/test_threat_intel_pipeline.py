@@ -225,3 +225,34 @@ async def test_identity_exposure_monitor():
         assert res["status"] == "success"
         assert res["total_checks_run"] == 6
         assert res["indexed_to_es"] == 6
+
+
+@pytest.mark.asyncio
+async def test_urlhaus_skips_without_auth_key_and_zero_auth_ip_feeds_parse():
+    """Verify URLhaus cleanly skips when ABUSECH_AUTH_KEY is unset and ET/CINS zero-auth feeds parse IPv4s."""
+    import httpx
+
+    pipeline = ThreatFeedPipeline(es_manager=MagicMock())
+
+    # 1. URLhaus skips without calling retired 410 keyless URL when ABUSECH_AUTH_KEY is absent
+    with patch.dict("os.environ", {"ABUSECH_AUTH_KEY": ""}, clear=False), \
+         patch("src.threat_feeds.httpx.AsyncClient") as mock_cls:
+        res_empty = await pipeline.fetch_urlhaus_recent()
+        assert res_empty == []
+        mock_cls.assert_not_called()
+
+    # 2. Emerging Threats & CINS Army zero-auth feeds parse clean IPv4 blocklists
+    sample_txt = "# Comment header\n198.51.100.10\n203.0.113.42\nnot-an-ip\n"
+    mock_resp = MagicMock(spec=httpx.Response, status_code=200, text=sample_txt)
+    mock_http = AsyncMock()
+    mock_http.__aenter__.return_value = mock_http
+    mock_http.get.return_value = mock_resp
+
+    with patch("src.threat_feeds.httpx.AsyncClient", return_value=mock_http):
+        et_items = await pipeline.fetch_emerging_threats_compromised_ips(max_items=10)
+        cins_items = await pipeline.fetch_cins_army_badguys(max_items=10)
+
+    assert [i["indicator"] for i in et_items] == ["198.51.100.10", "203.0.113.42"]
+    assert all(i["source_type"] == "emerging_threats_compromised" for i in et_items)
+    assert [i["indicator"] for i in cins_items] == ["198.51.100.10", "203.0.113.42"]
+    assert all(i["source_type"] == "cins_army" for i in cins_items)

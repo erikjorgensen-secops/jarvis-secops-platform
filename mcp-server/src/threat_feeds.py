@@ -16,6 +16,7 @@ Adapts matt-snyder-stuff/threat-intel architecture to Jarvis Elastic SIEM:
 
 import asyncio
 import hashlib
+import os
 import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -341,12 +342,20 @@ class ThreatFeedPipeline:
         return items
 
     async def fetch_urlhaus_recent(self, max_items: int = 40) -> List[Dict[str, Any]]:
-        """Fetch recent active malware distribution URLs/hosts from abuse.ch URLhaus."""
-        url = "https://urlhaus.abuse.ch/downloads/csv_recent/"
+        """Fetch recent active malware distribution URLs/hosts from abuse.ch URLhaus v2 API.
+
+        Note: abuse.ch retired keyless downloads (`410 Gone`). Set `ABUSECH_AUTH_KEY` in `.env`
+        (free key from https://auth.abuse.ch/) to enable authenticated URLhaus v2 exports.
+        """
+        auth_key = os.getenv("ABUSECH_AUTH_KEY", "").strip()
+        if not auth_key:
+            return []
+
+        url = f"https://urlhaus-api.abuse.ch/v2/files/exports/{auth_key}/recent.csv"
         items: List[Dict[str, Any]] = []
         try:
             async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-                resp = await client.get(url)
+                resp = await client.get(url, headers={"Auth-Key": auth_key})
                 if resp.status_code == 200:
                     lines = [
                         line.strip()
@@ -390,10 +399,12 @@ class ThreatFeedPipeline:
     async def fetch_malwarebazaar_hashes(self, max_items: int = 40) -> List[Dict[str, Any]]:
         """Fetch recent SHA256 malware file hashes from abuse.ch MalwareBazaar."""
         url = "https://bazaar.abuse.ch/export/txt/sha256/recent/"
+        auth_key = os.getenv("ABUSECH_AUTH_KEY", "").strip()
+        headers = {"Auth-Key": auth_key} if auth_key else {}
         items: List[Dict[str, Any]] = []
         try:
             async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-                resp = await client.get(url)
+                resp = await client.get(url, headers=headers)
                 if resp.status_code == 200:
                     hashes = [
                         line.strip().lower()
@@ -421,6 +432,98 @@ class ThreatFeedPipeline:
                                 "cves": [],
                                 "mitre_attack": ["T1204"],
                                 "published_at": datetime.now(timezone.utc).isoformat(),
+                            }
+                        )
+        except Exception:
+            pass
+        return items
+
+    async def fetch_emerging_threats_compromised_ips(self, max_items: int = 40) -> List[Dict[str, Any]]:
+        """Fetch active compromised host IPv4s from Proofpoint Emerging Threats (zero-auth)."""
+        url = "https://rules.emergingthreats.net/blockrules/compromised-ips.txt"
+        items: List[Dict[str, Any]] = []
+        try:
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+                resp = await client.get(url, headers={"User-Agent": "Jarvis-SecOps-CTI/1.3"})
+                if resp.status_code == 200:
+                    ips = [
+                        line.strip()
+                        for line in resp.text.splitlines()
+                        if line.strip()
+                        and not line.startswith("#")
+                        and re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", line.strip())
+                    ]
+                    now_iso = datetime.now(timezone.utc).isoformat()
+                    for ip in ips[:max_items]:
+                        items.append(
+                            {
+                                "id": f"et-compromised-ip-{ip}",
+                                "indicator": ip,
+                                "indicator_type": "ipv4",
+                                "feed_name": "Emerging Threats Compromised IPs",
+                                "source_type": "emerging_threats_compromised",
+                                "source_reliability": "A",
+                                "confidence": 85,
+                                "tlp": "TLP:CLEAR",
+                                "title": f"Emerging Threats Compromised Host: {ip}",
+                                "description": (
+                                    f"Confirmed compromised / malicious host IP {ip} from Proofpoint "
+                                    "Emerging Threats blockrules feed."
+                                ),
+                                "malware_family": "Compromised Host",
+                                "url": url,
+                                "labels": ["compromised-host", "network-perimeter"],
+                                "threat_actors": [],
+                                "vendors": [],
+                                "cves": [],
+                                "mitre_attack": ["T1071"],
+                                "published_at": now_iso,
+                            }
+                        )
+        except Exception:
+            pass
+        return items
+
+    async def fetch_cins_army_badguys(self, max_items: int = 40) -> List[Dict[str, Any]]:
+        """Fetch high-confidence malicious scanner/attacker IPv4s from CINS Army (zero-auth)."""
+        url = "https://cinsscore.com/list/ci-badguys.txt"
+        items: List[Dict[str, Any]] = []
+        try:
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+                resp = await client.get(url, headers={"User-Agent": "Jarvis-SecOps-CTI/1.3"})
+                if resp.status_code == 200:
+                    ips = [
+                        line.strip()
+                        for line in resp.text.splitlines()
+                        if line.strip()
+                        and not line.startswith("#")
+                        and re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", line.strip())
+                    ]
+                    now_iso = datetime.now(timezone.utc).isoformat()
+                    for ip in ips[:max_items]:
+                        items.append(
+                            {
+                                "id": f"cins-badguy-{ip}",
+                                "indicator": ip,
+                                "indicator_type": "ipv4",
+                                "feed_name": "CINS Army Active Threat List",
+                                "source_type": "cins_army",
+                                "source_reliability": "B",
+                                "confidence": 80,
+                                "tlp": "TLP:CLEAR",
+                                "title": f"CINS Army Active Threat IP: {ip}",
+                                "description": (
+                                    f"Active hostile scanner / attacker IP {ip} observed by Sentinel IPS "
+                                    "CINS Army collective intelligence network."
+                                ),
+                                "malware_family": "Active Hostile Scanner",
+                                "url": url,
+                                "labels": ["active-scanner", "network-perimeter"],
+                                "threat_actors": [],
+                                "vendors": [],
+                                "cves": [],
+                                "mitre_attack": ["T1595"],
+                                "published_at": now_iso,
                             }
                         )
         except Exception:
@@ -762,6 +865,8 @@ class ThreatFeedPipeline:
             tasks.extend(
                 [
                     self.fetch_feodo_tracker_ips(max_items=40),
+                    self.fetch_emerging_threats_compromised_ips(max_items=40),
+                    self.fetch_cins_army_badguys(max_items=40),
                     self.fetch_urlhaus_recent(max_items=35),
                     self.fetch_malwarebazaar_hashes(max_items=35),
                 ]

@@ -5,6 +5,7 @@ PCIe devices, and ZFS/storage pool metrics.
 """
 
 import os
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 import httpx
@@ -12,6 +13,9 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 load_dotenv()
+
+# Proxmox VE API tickets expire after 2 hours (7200s); proactively refresh at 90 minutes.
+PROXMOX_TICKET_TTL_SECONDS = 5400.0
 
 
 class ProxmoxClientManager:
@@ -38,6 +42,7 @@ class ProxmoxClientManager:
         self.base_url = f"https://{self.host}:{self.port}/api2/json"
         self._ticket: Optional[str] = None
         self._csrf_token: Optional[str] = None
+        self._ticket_acquired_at: float = 0.0
 
     def _get_formatted_token_id(self) -> Optional[str]:
         if not self.token_id:
@@ -64,10 +69,26 @@ class ProxmoxClientManager:
         """Check if either API token or user credentials are provided."""
         return bool((self.token_id and self.token_secret) or (self.user and self.password))
 
-    async def _ensure_ticket_authenticated(self, client: httpx.AsyncClient):
-        """Authenticate via ticket using username and password."""
-        if self._ticket:
+    def _invalidate_ticket(self) -> None:
+        """Clear cached Proxmox VE ticket and CSRF token."""
+        self._ticket = None
+        self._csrf_token = None
+        self._ticket_acquired_at = 0.0
+
+    def _is_ticket_fresh(self) -> bool:
+        """Return True if a cached ticket exists and is within the proactive refresh TTL."""
+        return bool(
+            self._ticket
+            and (time.monotonic() - self._ticket_acquired_at) < PROXMOX_TICKET_TTL_SECONDS
+        )
+
+    async def _ensure_ticket_authenticated(
+        self, client: httpx.AsyncClient, force_refresh: bool = False
+    ) -> None:
+        """Authenticate via ticket using username and password, auto-refreshing before 2h expiry."""
+        if not force_refresh and self._is_ticket_fresh():
             return
+        self._invalidate_ticket()
         if not (self.user and self.password):
             raise ValueError(
                 "Proxmox credentials not configured. Please set PROXMOX_TOKEN_ID and PROXMOX_TOKEN_SECRET "
@@ -86,9 +107,10 @@ class ProxmoxClientManager:
         data = resp.json().get("data", {})
         self._ticket = data.get("ticket")
         self._csrf_token = data.get("CSRFPreventionToken")
+        self._ticket_acquired_at = time.monotonic()
 
     async def _get(self, endpoint: str, params: Optional[Dict[str, Any]] = None) -> Any:
-        """Execute authenticated GET request to Proxmox API with fallback."""
+        """Execute authenticated GET request to Proxmox API with token -> auto-refreshing ticket fallback."""
         async with httpx.AsyncClient(verify=self.verify_ssl, timeout=10.0) as client:
             url = f"{self.base_url}/{endpoint.lstrip('/')}"
 
@@ -106,21 +128,25 @@ class ProxmoxClientManager:
                     # If data is non-empty, or if no user/pass fallback available, return token data
                     if data or not (self.user and self.password):
                         return data
-                elif resp.status_code != 403 or not (self.user and self.password):
+                elif resp.status_code not in {401, 403} or not (self.user and self.password):
                     resp.raise_for_status()
 
-            # 2. Ticket Auth fallback
-            await self._ensure_ticket_authenticated(client)
-            headers = {
-                "Accept": "application/json",
-                "Cookie": f"PVEAuthCookie={self._ticket}",
-            }
-            if self._csrf_token:
-                headers["CSRFPreventionToken"] = self._csrf_token
-            resp = await client.get(url, headers=headers, params=params)
-            resp.raise_for_status()
-            result = resp.json()
-            return result.get("data", [])
+            # 2. Ticket Auth fallback (auto-refreshes before 2h expiry and retries once on HTTP 401)
+            for attempt in range(2):
+                await self._ensure_ticket_authenticated(client, force_refresh=(attempt == 1))
+                headers = {
+                    "Accept": "application/json",
+                    "Cookie": f"PVEAuthCookie={self._ticket}",
+                }
+                if self._csrf_token:
+                    headers["CSRFPreventionToken"] = self._csrf_token
+                resp = await client.get(url, headers=headers, params=params)
+                if resp.status_code == 401 and attempt == 0:
+                    self._invalidate_ticket()
+                    continue
+                resp.raise_for_status()
+                result = resp.json()
+                return result.get("data", [])
 
 
     async def get_nodes(self) -> List[Dict[str, Any]]:
@@ -173,17 +199,21 @@ class ProxmoxClientManager:
                 elif resp.status_code not in {401, 403} or not (self.user and self.password):
                     resp.raise_for_status()
 
-            # 2. Ticket + CSRF Prevention Token fallback
-            await self._ensure_ticket_authenticated(client)
-            headers = {
-                "Accept": "application/json",
-                "Cookie": f"PVEAuthCookie={self._ticket}",
-            }
-            if self._csrf_token:
-                headers["CSRFPreventionToken"] = self._csrf_token
-            resp = await client.request(method_upper, url, headers=headers, params=params, data=data)
-            resp.raise_for_status()
-            return resp.json().get("data")
+            # 2. Ticket + CSRF Prevention Token fallback (auto-refresh & retry once on 401)
+            for attempt in range(2):
+                await self._ensure_ticket_authenticated(client, force_refresh=(attempt == 1))
+                headers = {
+                    "Accept": "application/json",
+                    "Cookie": f"PVEAuthCookie={self._ticket}",
+                }
+                if self._csrf_token:
+                    headers["CSRFPreventionToken"] = self._csrf_token
+                resp = await client.request(method_upper, url, headers=headers, params=params, data=data)
+                if resp.status_code == 401 and attempt == 0:
+                    self._invalidate_ticket()
+                    continue
+                resp.raise_for_status()
+                return resp.json().get("data")
 
     async def resolve_vm_node(self, vmid: int, node: Optional[str] = None) -> Optional[str]:
         """Auto-detect which Proxmox cluster node hosts a given VMID."""

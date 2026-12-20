@@ -143,3 +143,45 @@ async def test_get_proxmox_storage_status_success():
         assert pool["type"] == "zfspool"
         assert pool["total_gb"] == 11500.0
         assert pool["used_pct"] == 13.04
+
+
+@pytest.mark.asyncio
+async def test_proxmox_ticket_refresh_on_401_and_ttl_expiry():
+    """Verify ProxmoxClientManager retries with a fresh ticket when a cached ticket expires (HTTP 401)."""
+    import httpx
+    from unittest.mock import MagicMock
+    from src.proxmox import ProxmoxClientManager
+
+    pve = ProxmoxClientManager(
+        host="10.0.0.10",
+        token_id="jarvis@pve!tok",
+        token_secret="secret",
+        user="jarvis@pve",
+        password="pw",
+    )
+    # Seed a stale cached ticket
+    pve._ticket = "PVE:expired-ticket"
+    pve._csrf_token = "old-csrf"
+    pve._ticket_acquired_at = 10**12  # pretend fresh so we explicitly test 401 recovery
+
+    resp_403_token = MagicMock(spec=httpx.Response, status_code=403)
+    resp_401_stale = MagicMock(spec=httpx.Response, status_code=401)
+    resp_200_ok = MagicMock(spec=httpx.Response, status_code=200)
+    resp_200_ok.json.return_value = {"data": {"cpu": 0.05}}
+    resp_200_ok.raise_for_status = MagicMock()
+
+    resp_ticket = MagicMock(spec=httpx.Response, status_code=200)
+    resp_ticket.json.return_value = {"data": {"ticket": "PVE:fresh-ticket", "CSRFPreventionToken": "new-csrf"}}
+    resp_ticket.raise_for_status = MagicMock()
+
+    mock_http = AsyncMock()
+    mock_http.__aenter__.return_value = mock_http
+    mock_http.get.side_effect = [resp_403_token, resp_401_stale, resp_200_ok]
+    mock_http.post.return_value = resp_ticket
+
+    with patch("src.proxmox.httpx.AsyncClient", return_value=mock_http):
+        data = await pve.get_node_status("pve")
+        assert data == {"cpu": 0.05}
+        assert pve._ticket == "PVE:fresh-ticket"
+        assert mock_http.post.await_count == 1
+        assert mock_http.get.await_count == 3

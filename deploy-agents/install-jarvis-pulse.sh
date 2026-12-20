@@ -47,6 +47,10 @@ fi
 echo "[*] Installing / updating mcp-server dependencies..."
 sudo -u "${RUN_USER}" "${VENV_DIR}/bin/pip" install --quiet --upgrade pip
 sudo -u "${RUN_USER}" "${VENV_DIR}/bin/pip" install --quiet -e "${MCP_DIR}"
+# Enforce Elasticsearch 8.x client compatibility against ES 8.17.0 (prevents v9 Accept-header 400 errors)
+sudo -u "${RUN_USER}" "${VENV_DIR}/bin/pip" install --quiet "elasticsearch[async]>=8.15.0,<9.0.0"
+ES_PY_VER="$("${VENV_DIR}/bin/python" -c 'import elasticsearch; print(elasticsearch.__version__)')"
+echo "[*] Verified elasticsearch Python client version: ${ES_PY_VER}"
 
 if [[ ! -f "${MCP_DIR}/.env" ]]; then
   echo "[!] WARNING: ${MCP_DIR}/.env not found! Copy your mcp-server/.env (with ELASTIC_API_KEY & ca.crt) to ${MCP_DIR}/.env before starting."

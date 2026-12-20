@@ -506,18 +506,27 @@ class JarvisWorkspaceStateManager:
                         exp_dt = datetime.fromisoformat(str(act["expires_at"]).replace("Z", "+00:00"))
                         if exp_dt < now_utc:
                             target_ip = act.get("target")
-                            if target_ip:
+                            act_id = act.get("action_id")
+                            if act_id and hasattr(self.soar, "rollback_soar_action"):
+                                await self.soar.rollback_soar_action(
+                                    action_id=act_id,
+                                    operator="jarvis-pulse-auto-heal",
+                                    reason=f"Autonomous Self-Heal: TTL expired ({act['expires_at']})",
+                                )
+                            elif target_ip:
                                 await self.soar.unblock_wan_ip(
                                     ip=target_ip,
                                     reason="Autonomous Self-Heal: TTL expired",
                                     initiated_by="jarvis-pulse-auto-heal",
                                 )
+                            if act_id or target_ip:
                                 expired_blocks_healed += 1
                                 auto_heal_actions.append(
                                     {
                                         "timestamp": now_utc.isoformat(),
                                         "subsystem": "soar_ttl_hygiene",
-                                        "action": "soar_unblock_wan_ip",
+                                        "action": "soar_rollback_expired_wan_block",
+                                        "action_id": act_id,
                                         "target": target_ip,
                                         "reason": f"Pruned expired WAN block (expired at {act['expires_at']}).",
                                     }
@@ -545,12 +554,17 @@ class JarvisWorkspaceStateManager:
         except Exception:
             pass
 
-        # 3. Check Detection Rule Candidate Sync Freshness
-        candidates_dir = Path(__file__).resolve().parent.parent.parent / "detection-rules" / "candidates"
+        # 3. Check Detection Rule Candidate Sync Freshness (manifest + staged TOMLs)
+        rules_root = Path(__file__).resolve().parent.parent.parent / "detection-rules"
+        candidates_dir = rules_root / "candidates"
+        manifest_file = rules_root / "candidate_manifest.json"
         rule_files = list(candidates_dir.rglob("*.toml")) if candidates_dir.exists() else []
         rule_sync_age_days = 0
-        if rule_files:
-            newest_mtime = max(f.stat().st_mtime for f in rule_files)
+        mtimes = [f.stat().st_mtime for f in rule_files]
+        if manifest_file.exists():
+            mtimes.append(manifest_file.stat().st_mtime)
+        if mtimes:
+            newest_mtime = max(mtimes)
             rule_sync_age_days = max(0, int((time.time() - newest_mtime) / 86400))
 
         patch_status = "ok" if (open_kev_count == 0 and rule_sync_age_days <= GOLDEN_BASELINES["detection_rules_sync_max_days"]) else "warn"

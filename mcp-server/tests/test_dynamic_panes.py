@@ -354,4 +354,33 @@ def test_elastic_client_least_privilege_api_key_and_tls():
     assert headers["kbn-xsrf"] == "true"
 
 
+@pytest.mark.asyncio
+async def test_expired_soar_block_auto_heal_uses_rollback_action_id():
+    """Verify expired WAN blocks are closed via rollback_soar_action(action_id) to prevent repeat self-heal loops."""
+    mgr, _, soar_engine = _build_mock_state_manager()
+    soar_engine.rollback_soar_action = AsyncMock(return_value={"status": "rolled_back"})
+    soar_engine.list_soar_actions = AsyncMock(
+        return_value={
+            "status": "success",
+            "actions": [
+                {
+                    "action_id": "soar-unifi-blk-expired99",
+                    "playbook": "unifi_wan_ip_block",
+                    "status": "executed",
+                    "severity": "HIGH",
+                    "target": "198.51.100.99",
+                    "expires_at": "2025-01-01T00:00:00+00:00",
+                }
+            ],
+        }
+    )
+
+    raindrop = await mgr.evaluate_raindrop_health(auto_heal=True)
+    assert raindrop["drops"]["patch"]["expired_blocks_healed"] == 1
+    soar_engine.rollback_soar_action.assert_awaited_once()
+    call_kwargs = soar_engine.rollback_soar_action.await_args.kwargs
+    assert call_kwargs["action_id"] == "soar-unifi-blk-expired99"
+    soar_engine.unblock_wan_ip.assert_not_awaited()
+
+
 

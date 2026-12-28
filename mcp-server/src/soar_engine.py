@@ -1056,6 +1056,34 @@ class SOAREngine:
 
         external_ips = external_ips[:top_n]
 
+        # Fetch currently active (unexpired) WAN blocks / pending proposals to prevent 15m re-block spam
+        now_utc = datetime.now(timezone.utc)
+        active_blocked_ips: Dict[str, Dict[str, Any]] = {}
+        try:
+            existing_ledger = await self.list_soar_actions(limit=100)
+            for act in existing_ledger.get("actions", []):
+                if act.get("playbook") != "unifi_wan_ip_block":
+                    continue
+                act_status = act.get("status")
+                target_ip = act.get("target")
+                if not target_ip or target_ip in active_blocked_ips:
+                    continue
+                if act_status == "pending_approval":
+                    active_blocked_ips[target_ip] = act
+                elif act_status == "executed":
+                    exp_raw = act.get("expires_at")
+                    if not exp_raw:
+                        active_blocked_ips[target_ip] = act
+                    else:
+                        try:
+                            exp_dt = datetime.fromisoformat(str(exp_raw).replace("Z", "+00:00"))
+                            if exp_dt > now_utc:
+                                active_blocked_ips[target_ip] = act
+                        except Exception:
+                            active_blocked_ips[target_ip] = act
+        except Exception:
+            pass
+
         evaluations = await asyncio.gather(
             *(self.threat_intel.evaluate_indicator(ip, hours_back=max(hours_back, 720)) for ip in external_ips)
         )
@@ -1063,6 +1091,7 @@ class SOAREngine:
         auto_blocked: List[Dict[str, Any]] = []
         staged_for_approval: List[Dict[str, Any]] = []
         monitored_only: List[Dict[str, Any]] = []
+        already_blocked_skipped: List[Dict[str, Any]] = []
 
         for ev in evaluations:
             ip = ev.get("indicator", "")
@@ -1093,6 +1122,20 @@ class SOAREngine:
                 f"Autonomous SOAR Perimeter Sweep: {ip} ({country} / {as_org}) classified as "
                 f"'{profile}' (Score: {score}/100, Drops: {drops}, Ports: {ports[:6]})."
             )
+
+            if score >= 55 and ip in active_blocked_ips:
+                prior = active_blocked_ips[ip]
+                already_blocked_skipped.append(
+                    {
+                        "ip": ip,
+                        "score": score,
+                        "profile": profile,
+                        "existing_action_id": prior.get("action_id"),
+                        "existing_status": prior.get("status"),
+                        "expires_at": prior.get("expires_at"),
+                    }
+                )
+                continue
 
             if score >= min_auto_block_score:
                 blk = await self.block_wan_ip(
@@ -1167,9 +1210,11 @@ class SOAREngine:
             "evaluated_count": len(evaluations),
             "auto_blocked_count": len(auto_blocked),
             "staged_for_approval_count": len(staged_for_approval),
+            "already_blocked_skipped_count": len(already_blocked_skipped),
             "monitored_only_count": len(monitored_only),
             "auto_blocked": auto_blocked,
             "staged_for_approval": staged_for_approval,
+            "already_blocked_skipped": already_blocked_skipped,
             "monitored_only": monitored_only,
             "ai_soar_summary": ai_summary,
         }

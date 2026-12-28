@@ -210,3 +210,68 @@ async def test_autonomous_wan_soar_sweep(tmp_path: Path):
     assert res["evaluated_count"] == 1
     assert res["auto_blocked_count"] == 1
     assert res["auto_blocked"][0]["target_ip"] == "198.51.100.99"
+
+
+@pytest.mark.asyncio
+async def test_autonomous_wan_soar_sweep_skips_already_active_blocks(tmp_path: Path):
+    """Verify Tier-1 SOAR sweep skips IPs that already have an active, unexpired block in the ledger."""
+    from datetime import datetime, timedelta, timezone
+
+    future_exp = (datetime.now(timezone.utc) + timedelta(hours=12)).isoformat()
+
+    mock_es = MagicMock()
+    mock_client = AsyncMock()
+    mock_client.search.return_value = {
+        "aggregations": {
+            "top_ips": {
+                "buckets": [
+                    {"key": "198.51.100.50", "doc_count": 200},
+                    {"key": "198.51.100.60", "doc_count": 300},
+                ]
+            }
+        }
+    }
+    mock_client.index.return_value = {"_id": "soar-sweep-2", "result": "created"}
+    mock_es.get_client.return_value = mock_client
+
+    mock_ti = MagicMock()
+    mock_ti.is_internal_lan_ip.return_value = False
+    mock_ti.evaluate_indicator = AsyncMock(
+        side_effect=lambda ip, hours_back=720: {
+            "indicator": ip,
+            "verdict": {"combined_score": 90, "severity": "Critical", "profile": "Botnet C2"},
+            "local_heuristics": {"telemetry": {"firewall_drops": 200, "ports": [443]}},
+        }
+    )
+
+    engine = SOAREngine(es_manager=mock_es, threat_intel=mock_ti, edl_path=tmp_path / "edl.txt")
+    with patch.object(
+        engine,
+        "list_soar_actions",
+        new=AsyncMock(
+            return_value={
+                "status": "success",
+                "actions": [
+                    {
+                        "action_id": "soar-unifi-blk-existing",
+                        "playbook": "unifi_wan_ip_block",
+                        "status": "executed",
+                        "target": "198.51.100.50",
+                        "expires_at": future_exp,
+                    }
+                ],
+            }
+        ),
+    ):
+        res = await engine.run_autonomous_wan_soar_sweep(
+            hours_back=24,
+            top_n=5,
+            min_auto_block_score=75,
+            generate_ai_summary=False,
+        )
+
+    assert res["auto_blocked_count"] == 1
+    assert res["auto_blocked"][0]["target_ip"] == "198.51.100.60"
+    assert res["already_blocked_skipped_count"] == 1
+    assert res["already_blocked_skipped"][0]["ip"] == "198.51.100.50"
+    assert res["already_blocked_skipped"][0]["existing_action_id"] == "soar-unifi-blk-existing"

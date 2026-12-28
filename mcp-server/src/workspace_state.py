@@ -1076,7 +1076,10 @@ class JarvisWorkspaceStateManager:
             v_res = await client.search(
                 index="logs-threat_intel.vulnerabilities-default",
                 size=10,
-                sort=[{"vulnerability.Priority.score": {"order": "desc"}}],
+                sort=[
+                    {"threat.priority_score": {"order": "desc", "unmapped_type": "long"}},
+                    {"@timestamp": {"order": "desc"}},
+                ],
             )
             for h in v_res.get("hits", {}).get("hits", []):
                 src = h.get("_source", {})

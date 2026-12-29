@@ -4,7 +4,7 @@ An asynchronous FastMCP server that connects AI assistants and multi-agent orche
 
 ---
 
-## 🛠️ Available MCP Tools (43 Tools + `ui://jarvis/pane.html` MCP App)
+## 🛠️ Available MCP Tools (44 Tools + `ui://jarvis/pane.html` MCP App)
 
 ### 📡 C2 Beaconing, Jitter (FFT), Long Connections & DNS Tunneling (`logs-analytics.beacons-default`)
 | Tool Name | Parameters | Description |
@@ -33,7 +33,7 @@ An asynchronous FastMCP server that connects AI assistants and multi-agent orche
 | `lookup_threat_intel` | `indicator`, `hours_back` | Evaluates an IP, domain, or hash against AbuseIPDB, VirusTotal, and local behavioral risk scoring heuristics. |
 | `triage_threat_actors` | `hours_back`, `top_n`, `generate_ai_summary` | Autonomous SecOps workflow: scans perimeter drop surges, enriches top attackers, and synthesizes executive AI triage via Llama 3.2. |
 | `sync_asset_inventory` | `run_active_scan`, `extra_ips` | Discovers and syncs homelab assets (UniFi Dream Router, Proxmox VE, Windows 11 Sysmon endpoint, Elastic SIEM, Ollama GPU) with active LAN port/banner probing into `logs-threat_intel.assets-default`. |
-| `ingest_threat_intel_feeds` | `feed_set`, `include_abuse_ch`, `lookback_days` | Ingests bulk IOCs (abuse.ch Feodo Tracker, URLhaus, MalwareBazaar) + 40+ curated CTI RSS feeds, scores environment relevance, and runs a 90-day retroactive SIEM hunt across UniFi and Sysmon logs. |
+| `ingest_threat_intel_feeds` | `feed_set`, `include_abuse_ch`, `lookback_days` | Ingests bulk IOCs (zero-auth Emerging Threats Compromised IPs, CINS Army, abuse.ch Feodo Tracker, optional authenticated URLhaus/MalwareBazaar) + 40+ curated CTI RSS feeds, scores environment relevance, and runs a 90-day retroactive SIEM hunt across UniFi and Sysmon logs. |
 | `scan_asset_vulnerabilities` | `query_nvd`, `generate_ai_advisory`, `max_per_asset` | Correlates inventoried assets against CISA Known Exploited Vulnerabilities (KEV) and NIST NVD CVE API v2, indexing prioritized CVEs and local GPU AI remediation guidance into `logs-threat_intel.vulnerabilities-default`. |
 | `check_identity_exposure` | `names`, `emails`, `usernames`, `check_wan_footprint` | Scans free OSINT, infostealer logs (HudsonRock Cavalier), breach databases (XposedOrNot), GitHub public commits, and Shodan InternetDB WAN footprint into `logs-threat_intel.identity-default`. |
 | `update_intel_disposition` | `item_id`, `disposition`, `index_name`, `owner`, `note`, `case_url` | Persists analyst review disposition (`unreviewed`, `actioned`, `confirmed`, `false_positive`, `expired`, `revoked`) on an indicator, CVE, or identity alert. |
@@ -56,6 +56,7 @@ An asynchronous FastMCP server that connects AI assistants and multi-agent orche
 | `scan_detection_rules` | `categories`, `min_match_ratio`, `copy_candidates` | Scans upstream `elastic/detection-rules` `.toml` files against live Elasticsearch `_field_caps` and stages compatible candidates into `detection-rules/candidates/`. |
 | `analyze_candidate_rules` | `max_rules`, `hours_back`, `category_filter`, `only_hits`, `run_ai_review` | Executes 30-day live EQL/KQL retro-hunts with telemetry liveness verification and optional local LLM false-positive analysis. |
 | `stage_and_deploy_detection_rule` | `rule_file`, `deploy_to_kibana`, `enable_rule`, `custom_exception_query` | Rewrites rule index patterns, injects homelab exceptions, saves tuned JSON to `detection-rules/tuned/`, and deploys to Kibana's Detection Engine. |
+| `validate_detection_coverage` | `live_replay`, `days_back` | Returns the latest 26-rule Purple-Team MITRE ATT&CK Detection Coverage Scorecard (`26/26` Logic Valid, `24/26` E2E PASS, blind spots) or runs a live ephemeral TP/TN validation replay. |
 
 ### 🖥️ Proxmox VE Hypervisor & Infrastructure
 | Tool Name | Parameters | Description |

@@ -12,12 +12,12 @@ Traditional Security Operations Centers (SOCs) suffer from "console swivel"—fo
 
 | Traditional Point Product | Core Underlying Primitive | How Jarvis Unbundles It |
 | :--- | :--- | :--- |
-| **SIEM Executive Dashboard** | Aggregated time-series queries | **Lens 01 (`07:00 AM Morning Brief`)** + Pinned Top Telemetry HUD |
+| **SIEM Executive Dashboard** | Aggregated time-series queries | **Lens 01 (`07:00 AM Morning Brief`)** + Pinned Top Telemetry HUD (`UDR7 API: LIVE`, 24h NetFlow & Central DNS counters, HTTPS Kibana quick-links) |
 | **SOAR Platform (Splunk SOAR / XSOAR / Tines)** | REST API connectors + approval state machine | **`SOAREngine` (`soar_engine.py`)** with immutable zero-lockout guardrails & two-phase human approval gates |
-| **EDR / Threat Hunt Triage Console** | Cross-index entity correlation + containment hooks | **Lens 02 (`Tactical Incident Workbench`)** + one-click Purple-Team Atomic Red Team verification drills |
-| **Detection-as-Code IDE** | `_field_caps` schema check + historical EQL/KQL backtesting | **Lens 03 (`Rule Studio`)** + 12-way parallel retro-hunt & telemetry liveness proof |
-| **Vulnerability Management (Tenable / Qualys)** | Software inventory $\times$ CISA KEV & NVD API v2 (`cpeMatch`) | **Lens 04 (`Hull Posture & KEV Matrix`)** with PEP 440 / Semantic Version range filtering |
-| **Pipeline APM & LLM Observability** | Ingest throughput + GPU VRAM & tok/s drift monitoring | **Lens 05 (`The Raindrop Pond`)** with Hybrid Pinned Golden + 7-Day Rolling Baseline & Autonomous Self-Healing |
+| **EDR / Threat Hunt Triage Console** | Cross-index entity correlation + containment hooks | **Lens 02 (`Tactical Incident Workbench`)** + RITA/FFT C2 Beaconing, Central DNS Block Watch, `4,590+` CTI IOC feed sync & Atomic Red Team drills |
+| **Detection-as-Code IDE** | `_field_caps` schema check + historical EQL/KQL backtesting | **Lens 03 (`Rule Studio`)** + 26-rule Purple-Team Coverage Scorecard (`validate_detection_coverage`), 12-way parallel retro-hunt & blind-spot visibility |
+| **Vulnerability Management (Tenable / Qualys)** | Software inventory $\times$ CISA KEV & NVD API v2 (`cpeMatch`) | **Lens 04 (`Hull Posture & KEV Matrix`)** with PEP 440 / Semantic Version range filtering, CT 101/102 fleet coverage & Personal Identity OSINT strip |
+| **Pipeline APM & LLM Observability** | Ingest throughput + GPU VRAM & tok/s drift monitoring | **Lens 05 (`The Raindrop Pond v2`)** across 6 live telemetry streams (Syslog/CEF, NetFlow/IPFIX, Central DNS, Sysmon, Linux Fleet, Logstash TLSv1.3) + Autonomous Self-Healing |
 
 ---
 
@@ -40,8 +40,8 @@ Built on the **Model Context Protocol Apps Specification (SEP-1865)** inside **G
 
 In security operations, **silent telemetry failure or degraded local AI inference is more dangerous than a loud alert.** Lens 05 visualizes four core subsystems as holographic raindrops in a subspace pond:
 
-1. **Drop 1 — Log Ingestion Pipeline (`logs-network.unifi-*`, `winlogbeat-*`, `filebeat-*`, & `auditbeat-*`):**
-   * Compares live events/minute across UniFi firewall telemetry, Windows Sysmon (`Workstation-01`), and the Linux/Proxmox fleet (`orchestrator`, `pve`, `fileshare`) against 7-day rolling baselines and golden thresholds.
+1. **Drop 1 — 6-Feed Log Ingestion Pipeline (`logs-network.unifi-*`, `logs-network.netflow-*`, `logs-network.dns-*`, `winlogbeat-*`, `filebeat-*`, & `auditbeat-*`):**
+   * Compares live events/minute across UniFi 11.x CEF/Syslog, UniFi NetFlow/IPFIX (`:2055`), Phase 2 Central DNS (AdGuard Home `CT 102` `.202` across Default + IoT VLANs), Windows Sysmon (`Workstation-01`), and the Linux/Proxmox fleet (`orchestrator`, `pve`, `fileshare`) against 7-day rolling baselines and golden thresholds.
    * **Workstation Night-Mode Guard (`22:00 – 07:00 Local`):** Automatically recognizes when `Workstation-01` powers down overnight, transitioning the Sysmon stream to `Sleeping (Expected Night Mode)` instead of triggering a false-positive dead-stream alarm.
 2. **Drop 2 — Local Ollama GPU Inference Baseline (`NVIDIA GTX 1070 8GB`):**
    * Tracks `llama3.2:3b` (Golden $\ge 90.0$ tok/s; live verified `111.5–125.7 tok/s`) and `qwen3.5:9b` (Golden $\ge 10.0$ tok/s).
@@ -76,8 +76,9 @@ Before any automated or AI-requested response action executes, `SOAREngine` enfo
 
 Because analyst workstations power off overnight, `jarvis_pulse.py` runs 24/7 as a `systemd` service (`docker/core-siem/jarvis-pulse.service`) directly on the Proxmox SIEM/GPU node (`10.0.0.20`):
 * **Every 60s (Fast Loop):** Evaluates the 4 Raindrop subsystems, executes safe VRAM/TTL self-healing, and checks for P0/P1 Kibana detection signals.
-* **Every 15m (Perimeter SOAR Loop):** Runs `soar_run_autonomous_sweep` against inbound UniFi firewall drop surges.
-* **Every 6h (Hygiene Loop):** Syncs asset inventory and ingests bulk Abuse.ch IOCs + 40+ CTI RSS feeds with 90-day retroactive SIEM matching.
+* **Every 15m (Perimeter SOAR Loop):** Runs `soar_run_autonomous_sweep` against inbound UniFi firewall drop surges (with active-block deduplication).
+* **Every 60m (C2 Beaconing & DNS Tunneling Loop):** Runs `hunt_beacons` (RITA v5 + Radix-2 FFT) and `hunt_dns_tunneling` across NetFlow/IPFIX, Sysmon EID 3/22, Auditbeat, and Central DNS (`logs-network.dns-*`).
+* **Every 6h (Hygiene Loop):** Syncs asset inventory and ingests bulk CTI IOCs (Emerging Threats, CINS Army, Feodo Tracker) + 40+ CTI RSS feeds with 90-day retroactive SIEM matching.
 * **Daily @ 06:45 AM (Morning Brief Compiler):** Runs CISA KEV + NVD CPE vulnerability correlation and synthesizes the **07:00 AM Morning Brief** via local `llama3.2:3b` so it is waiting in Elasticsearch the instant the operator opens Antigravity.
 
 ---

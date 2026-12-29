@@ -383,4 +383,58 @@ async def test_expired_soar_block_auto_heal_uses_rollback_action_id():
     soar_engine.unblock_wan_ip.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+async def test_upgraded_dynamic_panes_all_five_lenses():
+    """Verify NetFlow, Central DNS, Purple-Team Scorecard, CTI IOC count, Identity & CT 101/102 across all 5 Lenses."""
+    mgr, _, _ = _build_mock_state_manager()
+
+    state = await mgr.get_full_workspace_state(requested_mode="engineering", auto_heal=False)
+
+    # Lens 5: Drop 1 includes NetFlow & Central DNS rows
+    drop_logs = state["raindrop"]["drops"]["logs"]
+    row_names = [r["name"] for r in drop_logs["rows"]]
+    assert any("UniFi NetFlow / IPFIX" in n for n in row_names)
+    assert any("Central DNS — AdGuard Home" in n for n in row_names)
+    assert drop_logs["netflow_24h_count"] > 0
+    assert drop_logs["dns_24h_count"] > 0
+
+    # Lens 1: Morning Brief & SOAR metadata + HTTPS Kibana URLs
+    assert "beacon_netflow" in state["kibana_urls"]
+    assert "central_dns" in state["kibana_urls"]
+    assert "unifi_api_live" in state["soar"]
+    assert state["soar"]["unifi_blocklist_group"] == "Jarvis_SOAR_Blocklist"
+    assert "dns_24h_count" in state["morning_brief"]
+    assert "netflow_24h_count" in state["morning_brief"]
+
+    # Lens 2: DNS block watch + CTI IOC counter
+    assert "dns_blocks" in state["incident"]
+    assert state["incident"]["active_cti_iocs"] > 0
+
+    # Lens 3: Purple-Team 26-rule Coverage Scorecard & deployed count
+    eng = state["engineering"]
+    assert eng["deployed_count"] >= 26
+    sc = eng["purple_team_scorecard"]
+    assert sc["status"] == "verified"
+    assert sc["total_rules"] == 26
+    assert sc["logic_valid_count"] == 26
+    assert sc["pass_count"] == 24
+    assert sc["blind_spot_count"] == 2
+    assert len(sc["blind_spots"]) == 2
+
+    # Lens 4: Fleet posture includes CT 101 & CT 102 + Identity exposures list
+    asset_ips = {a["ip"] for a in state["posture"]["assets"]}
+    assert "10.0.0.201" in asset_ips
+    assert "10.0.0.202" in asset_ips
+    assert "identity_exposures" in state["posture"]
+
+    # Photon HTML includes all upgraded controls & 8GB GTX 1070 VRAM baseline
+    html = jarvis_dynamic_pane_html()
+    assert "HUNT DNS TUNNELING" in html
+    assert "validate_detection_coverage" in html
+    assert "CHECK IDENTITY" in html
+    assert "SYNC CTI" in html
+    assert "8,192 MB" in html
+
+
+
 

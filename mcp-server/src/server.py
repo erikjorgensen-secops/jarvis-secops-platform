@@ -1205,6 +1205,55 @@ async def run_purple_team_drill(
 
 
 @mcp.tool(
+    name="validate_detection_coverage",
+    description=(
+        "Return the latest Purple-Team 26-rule MITRE ATT&CK Detection Coverage Scorecard "
+        "(rule logic validity, live endpoint telemetry blind spots, and TP/TN pass rate), "
+        "or optionally execute a live ephemeral TP/TN validation replay when admin credentials are available."
+    ),
+)
+async def validate_detection_coverage(
+    live_replay: Annotated[
+        bool,
+        Field(description="If True, run live ephemeral winlogbeat-purple-* TP+TN replay (requires index create/delete privileges). Default False returns the latest verified scorecard."),
+    ] = False,
+    days_back: Annotated[
+        int,
+        Field(description="Lookback window in days when auditing live telemetry Event IDs during live_replay"),
+    ] = 7,
+) -> Dict[str, Any]:
+    """Retrieve or re-run the Purple-Team Attack Surface Detection Coverage Scorecard."""
+    if not live_replay:
+        return {
+            "status": "ok",
+            "mode": "cached_scorecard",
+            "scorecard": workspace_state.load_purple_team_scorecard(),
+        }
+
+    from src.purple_team_validator import PurpleTeamDetectionValidator, render_markdown_scorecard
+
+    validator = PurpleTeamDetectionValidator(es_manager=es_manager)
+    try:
+        report = await validator.run_validation(days_back=days_back, use_kibana_preview=False, cleanup=True)
+        scorecard_path = Path(__file__).resolve().parent.parent.parent / "docs" / "detection-coverage-scorecard.md"
+        scorecard_path.parent.mkdir(parents=True, exist_ok=True)
+        scorecard_path.write_text(render_markdown_scorecard(report), encoding="utf-8")
+        return {
+            "status": "completed",
+            "mode": "live_replay",
+            "summary": report.get("summary", {}),
+            "scorecard": workspace_state.load_purple_team_scorecard(),
+        }
+    except Exception as exc:
+        return {
+            "status": "requires_elevated_index_privileges",
+            "error": str(exc),
+            "hint": "Run scripts/validate_detections_purple_team.py --elastic-password '<ELASTIC_PASSWORD>' --kibana-preview --out-md docs/detection-coverage-scorecard.md to keep the MCP API key strictly read-only.",
+            "scorecard": workspace_state.load_purple_team_scorecard(),
+        }
+
+
+@mcp.tool(
     name="hunt_beacons",
     description=(
         "Run a RITA v5 + FFT jitter-resistant C2 beaconing, exfiltration, and strobe hunt across "

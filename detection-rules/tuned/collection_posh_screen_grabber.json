@@ -11,7 +11,7 @@
     "logs-endpoint.sysmon-*",
     "logs-network.unifi-default"
   ],
-  "query": "event.category:process and host.os.type:windows and\n  powershell.file.script_block_text : (\n    CopyFromScreen and\n    (\"System.Drawing.Bitmap\" or \"Drawing.Bitmap\")\n  ) and not user.id : \"S-1-5-18\"",
+  "query": "event.category:process and host.os.type:windows and\n  powershell.file.script_block_text : (\n    *CopyFromScreen* and\n    (\"System.Drawing.Bitmap\" or \"Drawing.Bitmap\")\n  ) and not user.id : \"S-1-5-18\"",
   "from": "now-15m",
   "interval": "10m",
   "enabled": true,

@@ -24,6 +24,7 @@ Implements:
 from datetime import datetime, timezone
 import os
 from pathlib import Path
+import re
 import time
 from urllib.parse import quote
 import uuid
@@ -193,12 +194,74 @@ class JarvisWorkspaceStateManager:
         except Exception:
             pass
 
+        # UniFi NetFlow / IPFIX (:2055 -> logs-network.netflow-*)
+        netflow_1h_count = 0
+        netflow_24h_count = 0
+        try:
+            nf_1h = await client.count(
+                index="logs-network.netflow-*",
+                query={"range": {"@timestamp": {"gte": "now-1h", "lte": "now"}}},
+            )
+            netflow_1h_count = int(nf_1h.get("count", 0))
+            nf_24h = await client.count(
+                index="logs-network.netflow-*",
+                query={"range": {"@timestamp": {"gte": "now-24h", "lte": "now"}}},
+            )
+            netflow_24h_count = int(nf_24h.get("count", 0))
+        except Exception:
+            pass
+
+        # Phase 2 Central DNS (AdGuard Home CT 102 .202 -> logs-network.dns-*)
+        dns_1h_count = 0
+        dns_24h_count = 0
+        dns_blocked_24h = 0
+        iot_dns_active = False
+        try:
+            d_1h = await client.count(
+                index="logs-network.dns-*",
+                query={"range": {"@timestamp": {"gte": "now-1h", "lte": "now"}}},
+            )
+            dns_1h_count = int(d_1h.get("count", 0))
+            d_24h = await client.count(
+                index="logs-network.dns-*",
+                query={"range": {"@timestamp": {"gte": "now-24h", "lte": "now"}}},
+            )
+            dns_24h_count = int(d_24h.get("count", 0))
+            d_blk = await client.count(
+                index="logs-network.dns-*",
+                query={
+                    "bool": {
+                        "filter": [
+                            {"range": {"@timestamp": {"gte": "now-24h", "lte": "now"}}},
+                            {"term": {"adguard.is_filtered": True}},
+                        ]
+                    }
+                },
+            )
+            dns_blocked_24h = int(d_blk.get("count", 0))
+            d_iot = await client.count(
+                index="logs-network.dns-*",
+                query={
+                    "bool": {
+                        "filter": [
+                            {"range": {"@timestamp": {"gte": "now-24h", "lte": "now"}}},
+                            {"term": {"source.ip": "10.0.20.0/24"}},
+                        ]
+                    }
+                },
+            )
+            iot_dns_active = int(d_iot.get("count", 0)) > 0
+        except Exception:
+            pass
+
         unifi_epm_curr = round(unifi_1h_count / 60.0, 1)
         unifi_epm_7d = round(unifi_7d_count / (7 * 24 * 60.0), 1) or GOLDEN_BASELINES["unifi_events_per_min_nominal"]
         sysmon_epm_curr = round(sysmon_1h_count / 60.0, 1)
         sysmon_epm_7d = round(sysmon_7d_count / (7 * 24 * 60.0), 1) or GOLDEN_BASELINES["sysmon_events_per_min_nominal"]
         linux_epm_curr = round(linux_1h_count / 60.0, 1)
         linux_epm_7d = round(linux_7d_count / (7 * 24 * 60.0), 1)
+        netflow_epm_curr = round(netflow_1h_count / 60.0, 1)
+        dns_epm_curr = round(dns_1h_count / 60.0, 1)
 
         is_night = self.is_workstation_night_window(now_local)
         workstation_sleeping = (sysmon_1h_count == 0)
@@ -224,6 +287,12 @@ class JarvisWorkspaceStateManager:
             if linux_1h_count > 0
             else ("Quiet" if linux_7d_count > 0 else "Standby")
         )
+        netflow_state_label = "Healthy" if netflow_1h_count > 0 else ("Quiet" if netflow_24h_count > 0 else "Standby")
+        dns_state_label = (
+            "IoT + LAN Live"
+            if (dns_24h_count > 0 and iot_dns_active)
+            else ("Healthy" if dns_24h_count > 0 else "Standby")
+        )
 
         drop_logs = {
             "id": "logs",
@@ -240,6 +309,14 @@ class JarvisWorkspaceStateManager:
             "linux_epm_7d_rolling": linux_epm_7d,
             "linux_1h_count": linux_1h_count,
             "linux_active_hosts": linux_active_hosts,
+            "netflow_epm_current": netflow_epm_curr,
+            "netflow_1h_count": netflow_1h_count,
+            "netflow_24h_count": netflow_24h_count,
+            "dns_epm_current": dns_epm_curr,
+            "dns_1h_count": dns_1h_count,
+            "dns_24h_count": dns_24h_count,
+            "dns_blocked_24h": dns_blocked_24h,
+            "iot_dns_active": iot_dns_active,
             "workstation_night_mode_active": is_night,
             "workstation_status": workstation_state_label,
             "rows": [
@@ -248,6 +325,18 @@ class JarvisWorkspaceStateManager:
                     "baseline": f"Golden: {GOLDEN_BASELINES['unifi_events_per_min_nominal']}/m | 7d: {unifi_epm_7d}/m",
                     "current": f"{unifi_epm_curr} evt/min ({unifi_1h_count:,} last 1h)",
                     "state": "Surge" if logs_status == "warn" and unifi_epm_curr > 0 else "Healthy",
+                },
+                {
+                    "name": "UniFi NetFlow / IPFIX (logs-network.netflow-*)",
+                    "baseline": "UDR7 :2055 • All LAN & IoT Outbound Flows (30d ILM)",
+                    "current": f"{netflow_epm_curr} flows/min ({netflow_24h_count:,} last 24h)",
+                    "state": netflow_state_label,
+                },
+                {
+                    "name": "Central DNS — AdGuard Home (CT 102 .202)",
+                    "baseline": "Default + IoT VLANs • RFC 1035 Answer Decode (30d ILM)",
+                    "current": f"{dns_epm_curr} q/min ({dns_24h_count:,} 24h • {dns_blocked_24h} blocked)",
+                    "state": dns_state_label,
                 },
                 {
                     "name": "Winlogbeat Sysmon (Workstation-01 10.0.0.15)",
@@ -263,8 +352,8 @@ class JarvisWorkspaceStateManager:
                 },
                 {
                     "name": "Logstash 8.17.0 & MaxMind GeoIP Enrichment (.209)",
-                    "baseline": "< 25ms ingest latency",
-                    "current": "Online • Continuous UDP/TCP 514",
+                    "baseline": "< 25ms ingest latency • Internal TLSv1.3",
+                    "current": "Online • UDP/TCP 514 • IPFIX 2055 • Beats 5044",
                     "state": "Healthy",
                 },
             ],
@@ -743,11 +832,11 @@ class JarvisWorkspaceStateManager:
         executed_blocks = [a for a in actions if a.get("status") == "executed"]
         pending_approvals = [a for a in actions if a.get("status") == "pending_approval"]
 
-        # Total 24h events across UniFi, NetFlow & Endpoint Beats
+        # Total 24h events across UniFi, NetFlow, Central DNS & Endpoint Beats
         total_24h_events = 0
         try:
             cnt_res = await client.count(
-                index="logs-network.unifi-*,logs-network.netflow-*,winlogbeat-*,filebeat-*,auditbeat-*",
+                index="logs-network.unifi-*,logs-network.netflow-*,logs-network.dns-*,winlogbeat-*,filebeat-*,auditbeat-*",
                 query={"range": {"@timestamp": {"gte": f"now-{hours_back}h", "lte": "now"}}},
             )
             total_24h_events = int(cnt_res.get("count", 0))
@@ -807,12 +896,16 @@ class JarvisWorkspaceStateManager:
             except Exception:
                 pass
 
+        logs_drop = raindrop.get("drops", {}).get("logs", {})
         brief_doc = {
             "@timestamp": now_iso,
             "brief_id": f"brief-{uuid.uuid4().hex[:8]}",
             "target_schedule": "07:00 AM Local",
             "hours_back": hours_back,
             "total_24h_events": total_24h_events,
+            "netflow_24h_count": logs_drop.get("netflow_24h_count", 0),
+            "dns_24h_count": logs_drop.get("dns_24h_count", 0),
+            "dns_blocked_24h": logs_drop.get("dns_blocked_24h", 0),
             "autonomous_blocks_count": len(executed_blocks),
             "pending_approvals_count": len(pending_approvals),
             "beacon_high_crit_count": beacon_high_crit_count,
@@ -830,6 +923,71 @@ class JarvisWorkspaceStateManager:
             pass
 
         return brief_doc
+
+    @staticmethod
+    def load_purple_team_scorecard(scorecard_path: Optional[Path] = None) -> Dict[str, Any]:
+        """Parse the latest Purple-Team MITRE ATT&CK Detection Coverage Scorecard Markdown."""
+        path = scorecard_path or (
+            Path(__file__).resolve().parent.parent.parent / "docs" / "detection-coverage-scorecard.md"
+        )
+        if not path.exists():
+            return {
+                "status": "not_run",
+                "total_rules": 0,
+                "pass_count": 0,
+                "pass_rate_pct": 0.0,
+                "logic_valid_count": 0,
+                "logic_valid_pct": 0.0,
+                "blind_spot_count": 0,
+                "fail_count": 0,
+                "fp_risk_count": 0,
+                "blind_spots": [],
+            }
+
+        text = path.read_text(encoding="utf-8", errors="replace")
+
+        def _extract_int(pattern: str, default: int = 0) -> int:
+            m = re.search(pattern, text)
+            return int(m.group(1)) if m else default
+
+        def _extract_float(pattern: str, default: float = 0.0) -> float:
+            m = re.search(pattern, text)
+            return float(m.group(1)) if m else default
+
+        run_m = re.search(r"\*\*Run ID:\*\*\s*`([^`]+)`\s*\|\s*\*\*Timestamp:\*\*\s*`([^`]+)`", text)
+        total_rules = _extract_int(r"\*\*Total Deployed Rules Tested\*\*\s*\|\s*`(\d+)`")
+        pass_count = _extract_int(r"\*\*PASS \(Rule Valid \+ Live Telemetry Active\)\*\*\s*\|\s*`(\d+)`")
+        pass_rate_pct = _extract_float(r"\*\*PASS \(Rule Valid \+ Live Telemetry Active\)\*\*\s*\|\s*`\d+`\s*\(`([\d.]+)%`\)")
+        blind_spot_count = _extract_int(r"\*\*TELEMETRY BLIND SPOT[^|]*\|\s*`(\d+)`")
+        logic_valid_count = _extract_int(r"\*\*Rule Logic Valid Rate[^|]*\|\s*`(\d+)\s*/\s*\d+`")
+        logic_valid_pct = _extract_float(r"\*\*Rule Logic Valid Rate[^|]*\|\s*`\d+\s*/\s*\d+`\s*\(`([\d.]+)%`\)")
+        fail_count = _extract_int(r"\*\*FAIL[^|]*\|\s*`(\d+)`")
+        fp_risk_count = _extract_int(r"\*\*FP RISK[^|]*\|\s*`(\d+)`")
+
+        blind_spots: List[Dict[str, str]] = []
+        for bm in re.finditer(r"^- \*\*([^*]+)\*\*\s*\(`([^`]+)`\):\s*(.+)$", text, re.MULTILINE):
+            blind_spots.append(
+                {
+                    "rule_name": bm.group(1).strip(),
+                    "file_name": bm.group(2).strip(),
+                    "reason": bm.group(3).strip(),
+                }
+            )
+
+        return {
+            "status": "verified" if total_rules > 0 else "not_run",
+            "run_id": run_m.group(1) if run_m else "",
+            "timestamp": run_m.group(2) if run_m else "",
+            "total_rules": total_rules,
+            "pass_count": pass_count,
+            "pass_rate_pct": pass_rate_pct,
+            "logic_valid_count": logic_valid_count,
+            "logic_valid_pct": logic_valid_pct,
+            "blind_spot_count": blind_spot_count,
+            "fail_count": fail_count,
+            "fp_risk_count": fp_risk_count,
+            "blind_spots": blind_spots,
+        }
 
     async def get_full_workspace_state(
         self,
@@ -881,7 +1039,10 @@ class JarvisWorkspaceStateManager:
             )
             kibana_host = os.getenv("KIBANA_HOST") or os.getenv("ELASTIC_HOST", "10.0.0.20")
             kibana_port = os.getenv("KIBANA_PORT", "5601")
-            kibana_scheme = "https" if os.getenv("KIBANA_USE_SSL", "false").lower() == "true" else "http"
+            kibana_ssl_env = os.getenv("KIBANA_USE_SSL")
+            if kibana_ssl_env is None:
+                kibana_ssl_env = os.getenv("ELASTIC_USE_SSL", "true")
+            kibana_scheme = "https" if kibana_ssl_env.lower() == "true" else "http"
             kibana_base = f"{kibana_scheme}://{kibana_host}:{kibana_port}"
 
             for h in sig_res.get("hits", {}).get("hits", []):
@@ -1024,10 +1185,50 @@ class JarvisWorkspaceStateManager:
         except Exception:
             pass
 
-        # 4. Detection Engineering Rules Summary (Lens 3)
+        # 3C. Central DNS Blocks (AdGuard Home) & Active CTI Indicator Count (Lens 2)
+        dns_blocks: List[Dict[str, Any]] = []
+        try:
+            dns_blk_res = await client.search(
+                index="logs-network.dns-*",
+                size=8,
+                sort=[{"@timestamp": {"order": "desc"}}],
+                query={
+                    "bool": {
+                        "filter": [
+                            {"range": {"@timestamp": {"gte": "now-24h", "lte": "now"}}},
+                            {"term": {"adguard.is_filtered": True}},
+                        ]
+                    }
+                },
+            )
+            for h in dns_blk_res.get("hits", {}).get("hits", []):
+                s = h.get("_source", {})
+                dns_blocks.append(
+                    {
+                        "timestamp": s.get("@timestamp"),
+                        "source_ip": s.get("source", {}).get("ip", "unknown"),
+                        "domain": s.get("dns", {}).get("question", {}).get("name", ""),
+                        "qtype": s.get("dns", {}).get("question", {}).get("type", "A"),
+                        "rule_name": s.get("rule", {}).get("name", "AdGuard Blocklist"),
+                        "reason": s.get("adguard", {}).get("reason", "FilteredBlackList"),
+                    }
+                )
+        except Exception:
+            pass
+
+        active_cti_iocs = 0
+        try:
+            cti_cnt = await client.count(index="logs-threat_intel.indicators-*")
+            active_cti_iocs = int(cti_cnt.get("count", 0))
+        except Exception:
+            pass
+
+        # 4. Detection Engineering Rules & Purple-Team Coverage Summary (Lens 3)
         base_rules_dir = Path(__file__).resolve().parent.parent.parent / "detection-rules"
         cand_files = sorted((base_rules_dir / "candidates").rglob("*.toml")) if (base_rules_dir / "candidates").exists() else []
         tuned_files = sorted((base_rules_dir / "tuned").rglob("*.json")) if (base_rules_dir / "tuned").exists() else []
+        deployed_files = sorted((base_rules_dir / "deployed").rglob("*.json")) if (base_rules_dir / "deployed").exists() else []
+        purple_scorecard = self.load_purple_team_scorecard()
         candidate_rules_preview = [
             {
                 "file_name": f.name,
@@ -1068,8 +1269,36 @@ class JarvisWorkspaceStateManager:
                 {"name": "UniFi Dream Router (Gateway)", "ip": "10.0.0.1", "type": "firewall", "criticality": "critical", "version": "UniFi OS"},
                 {"name": "Workstation-01 Windows 11 Workstation", "ip": "10.0.0.15", "type": "workstation", "criticality": "high", "version": "Win11 + Sysmon"},
                 {"name": "Proxmox VE Hypervisor (pve)", "ip": "10.0.0.10", "type": "hypervisor", "criticality": "critical", "version": raindrop["drops"]["infra"]["pve_version"]},
+                {"name": "Fileshare SMB LXC (CT 101)", "ip": "10.0.0.201", "type": "storage_lxc", "criticality": "high", "version": "Debian / Samba"},
+                {"name": "Jarvis Central DNS LXC (CT 102)", "ip": "10.0.0.202", "type": "dns_lxc", "criticality": "critical", "version": "AdGuard Home + Filebeat 8.17"},
                 {"name": "Jarvis SIEM & Ollama GPU Node (VM 100)", "ip": "10.0.0.20", "type": "siem_ai_node", "criticality": "critical", "version": f"ES 8.17.0 / Ollama {raindrop['drops']['ai']['ollama_version']}"},
             ]
+        elif not any(a.get("ip") == "10.0.0.202" for a in assets_list) and raindrop["drops"]["logs"].get("dns_24h_count", 0) > 0:
+            assets_list.append(
+                {"name": "Jarvis Central DNS LXC (CT 102)", "ip": "10.0.0.202", "type": "dns_lxc", "criticality": "critical", "version": "AdGuard Home + Filebeat 8.17"}
+            )
+
+        identity_exposures: List[Dict[str, Any]] = []
+        try:
+            id_res = await client.search(
+                index="logs-threat_intel.identity-*",
+                size=6,
+                sort=[{"@timestamp": {"order": "desc"}}],
+            )
+            for h in id_res.get("hits", {}).get("hits", []):
+                src = h.get("_source", {})
+                identity_exposures.append(
+                    {
+                        "id": h.get("_id"),
+                        "timestamp": src.get("@timestamp"),
+                        "source": src.get("threat", {}).get("feed", {}).get("name") or src.get("event", {}).get("dataset", "osint"),
+                        "indicator": src.get("user", {}).get("email") or src.get("source", {}).get("ip") or src.get("threat", {}).get("indicator", {}).get("name", "profile"),
+                        "severity": str(src.get("event", {}).get("severity_label") or src.get("threat", {}).get("severity") or "INFO").upper(),
+                        "summary": (src.get("message") or "OSINT Exposure Check")[:140],
+                    }
+                )
+        except Exception:
+            pass
 
         vulns_list: List[Dict[str, Any]] = []
         try:
@@ -1113,10 +1342,14 @@ class JarvisWorkspaceStateManager:
         except Exception:
             pass
 
+        logs_drop = raindrop["drops"]["logs"]
         if not latest_brief:
             latest_brief = {
                 "target_schedule": "07:00 AM Local",
                 "total_24h_events": total_24h_drops,
+                "netflow_24h_count": logs_drop.get("netflow_24h_count", 0),
+                "dns_24h_count": logs_drop.get("dns_24h_count", 0),
+                "dns_blocked_24h": logs_drop.get("dns_blocked_24h", 0),
                 "autonomous_blocks_count": len(executed_soar),
                 "pending_approvals_count": len(pending_soar),
                 "auto_heal_count": raindrop.get("auto_heal_executed_count", 0),
@@ -1127,6 +1360,24 @@ class JarvisWorkspaceStateManager:
                     f"and {len(pending_soar)} staged actions await your approval."
                 ),
             }
+        else:
+            latest_brief.setdefault("netflow_24h_count", logs_drop.get("netflow_24h_count", 0))
+            latest_brief.setdefault("dns_24h_count", logs_drop.get("dns_24h_count", 0))
+            latest_brief.setdefault("dns_blocked_24h", logs_drop.get("dns_blocked_24h", 0))
+
+        # Kibana base URL for quick-launch links
+        kb_host = os.getenv("KIBANA_HOST") or os.getenv("ELASTIC_HOST", "10.0.0.20")
+        kb_port = os.getenv("KIBANA_PORT", "5601")
+        kb_ssl_env = os.getenv("KIBANA_USE_SSL")
+        if kb_ssl_env is None:
+            kb_ssl_env = os.getenv("ELASTIC_USE_SSL", "true")
+        kb_scheme = "https" if kb_ssl_env.lower() == "true" else "http"
+        kb_base = f"{kb_scheme}://{kb_host}:{kb_port}"
+
+        unifi_api_live = bool(
+            os.getenv("UNIFI_API_KEY", "").strip()
+            or (os.getenv("UNIFI_USER", "").strip() and os.getenv("UNIFI_PASSWORD", "").strip())
+        )
 
         # Determine active P0/P1 count (Pending high/critical SOAR actions + active Kibana Detection Alerts)
         p0_p1_count = (
@@ -1144,6 +1395,11 @@ class JarvisWorkspaceStateManager:
             "active_mode": lens_rec["mode"],
             "mode_reason": lens_rec["reason"],
             "focus_entity": lens_rec["focus_entity"] or (top_attackers[0]["ip"] if top_attackers else ""),
+            "kibana_urls": {
+                "beacon_netflow": f"{kb_base}/app/dashboards#/view/jarvis-beacon-hunter-netflow",
+                "central_dns": f"{kb_base}/app/discover#/view/search-central-dns-queries",
+                "soar_center": f"{kb_base}/app/dashboards#/view/jarvis-soar-active-response",
+            },
             "hud": {
                 "daemon_host": "10.0.0.20 (VM 100)",
                 "daemon_status": "ACTIVE (60s loop)",
@@ -1157,6 +1413,8 @@ class JarvisWorkspaceStateManager:
             },
             "morning_brief": latest_brief,
             "soar": {
+                "unifi_api_live": unifi_api_live,
+                "unifi_blocklist_group": os.getenv("UNIFI_BLOCKLIST_GROUP", "Jarvis_SOAR_Blocklist"),
                 "pending_approvals": pending_soar[:10],
                 "executed_actions": executed_soar[:10],
             },
@@ -1165,15 +1423,20 @@ class JarvisWorkspaceStateManager:
                 "top_attackers": top_attackers[:6],
                 "detection_alerts": detection_alerts,
                 "beacon_leads": beacon_leads,
+                "dns_blocks": dns_blocks,
+                "active_cti_iocs": active_cti_iocs,
             },
             "engineering": {
                 "candidates_count": len(cand_files),
                 "tuned_count": len(tuned_files),
+                "deployed_count": len(deployed_files),
                 "candidate_rules": candidate_rules_preview,
+                "purple_team_scorecard": purple_scorecard,
             },
             "posture": {
                 "assets": assets_list,
                 "vulnerabilities": vulns_list,
+                "identity_exposures": identity_exposures,
             },
             "raindrop": raindrop,
         }

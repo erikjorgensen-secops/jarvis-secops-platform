@@ -100,3 +100,20 @@ Installs and enables `jarvis-pulse.service` on the Core SIEM / Orchestrator VM (
 sudo bash ./deploy-agents/install-jarvis-pulse.sh /opt/jarvis/mcp-server
 journalctl -u jarvis-pulse -f
 ```
+
+---
+
+## 6. Phase 2 Central DNS LXC (`install-jarvis-dns-lxc.sh`)
+
+Provisions **AdGuard Home** + **Elastic Filebeat 8.17.0** inside a lightweight Proxmox LXC (`CT 102`, `10.0.0.202`, 1 vCPU / 512 MB RAM / 8 GB ZFS) to give Jarvis full DNS visibility across both **Default (`10.0.0.0/24`)** and **IoT (`10.0.20.0/24`)** VLANs without replacing UDR7 DHCP or local hostname resolution.
+
+- Streams `/opt/AdGuardHome/data/querylog.json` to Logstash `:5044` (`docker/core-siem/pipeline/16-dns-filter.conf`), which decodes Base64 RFC 1035 DNS answers into ECS `dns.resolved_ip`, `dns.response_code`, and `dns.question.*` in `logs-network.dns-default` (30-day ILM via `scripts/setup_dns_ilm_and_template.py`).
+- Feeds `beacon_hunter.py`'s `hunt_dns_tunneling()` and RITA v5 "No Direct Connection" C2 detection automatically.
+
+```bash
+# Inside CT 102 as root:
+bash install-jarvis-dns-lxc.sh \
+  --siem-host 10.0.0.20 \
+  --gateway-ip 10.0.0.1 \
+  --admin-password "ChooseAStrongPassword"
+```

@@ -449,11 +449,11 @@
         const aiDrop = workspaceState.raindrop.drops.ai;
         aiDrop.status = 'warn';
         aiDrop.headline_metric = '21.4 t/s!';
-        aiDrop.badge = '⚠ FAULT: VRAM SPILL & MODEL CONTENTION (11.4GB / 12GB)';
+        aiDrop.badge = '⚠ FAULT: VRAM SPILL & MODEL CONTENTION (7.8GB / 8GB GTX 1070)';
         aiDrop.rows = [
           { name: 'llama3.2:3b (Tier-1 Triage & SOAR Briefs)', baseline: 'Golden >= 90.0 tok/s (Target: 107.8)', current: '21.4 tok/s (-80.1% CPU SPILL)', state: 'DEGRADED' },
           { name: 'qwen3.5:9b (Deep Chain-of-Thought Reasoning)', baseline: 'Golden >= 10.0 tok/s (Target: 11.7)', current: '3.1 tok/s • VRAM Thrashing', state: 'FAULT' },
-          { name: 'GPU VRAM Residency & Auto-Heal Guard', baseline: '< 90.0% of 12288 MB', current: '11,480 MB (93.4%) • 3 Models Co-Loaded', state: 'CRITICAL' }
+          { name: 'GPU VRAM Residency & Auto-Heal Guard', baseline: '< 88.0% of 8,192 MB (GTX 1070)', current: '7,840 MB (95.7%) • 3 Models Co-Loaded', state: 'CRITICAL' }
         ];
         workspaceState.hud.raindrop_score_pct = 75.0;
         workspaceState.hud.ollama_status = '21.4 T/S [DRIFT]';
@@ -515,8 +515,13 @@
         titleEl.textContent = '07:00 AM MORNING BRIEF & SOAR COMMAND';
         repEl.textContent = 'UNBUNDLES: KIBANA + SPLUNK SOAR';
         const mb = s.morning_brief || {};
-        const pending = (s.soar && s.soar.pending_approvals) || [];
-        const executed = (s.soar && s.soar.executed_actions) || [];
+        const soar = s.soar || {};
+        const kb = s.kibana_urls || {};
+        const pending = soar.pending_approvals || [];
+        const executed = soar.executed_actions || [];
+        const udrPill = soar.unifi_api_live
+          ? `<span class="pill pill-cyan mono">UDR7 API: LIVE (${soar.unifi_blocklist_group || 'Jarvis_SOAR_Blocklist'})</span>`
+          : `<span class="pill pill-warning mono">UDR7: EDL FEED MODE</span>`;
 
         const pendingRows = pending.length ? pending.map(a => `
           <div class="row-item">
@@ -544,28 +549,39 @@
 
         bodyEl.innerHTML = `
           <div class="grid-3">
-            <div class="row-item"><div><div class="muted mono" style="font-size:10px;">24H TELEMETRY</div><strong class="mono" style="font-size:14px; color:var(--cyber-cyan)">${(mb.total_24h_events || 0).toLocaleString()}</strong></div></div>
-            <div class="row-item"><div><div class="muted mono" style="font-size:10px;">ACTIVE BLOCKS // BEACONS</div><strong class="mono" style="font-size:14px; color:var(--cyber-cyan)">${mb.autonomous_blocks_count || 0} BLK • ${mb.beacon_high_crit_count || 0} BCN</strong></div></div>
-            <div class="row-item"><div><div class="muted mono" style="font-size:10px;">AUTO-HEALS</div><strong class="mono" style="font-size:14px; color:var(--cyber-teal)">${mb.auto_heal_count || 0} EVENTS</strong></div></div>
+            <div class="row-item"><div><div class="muted mono" style="font-size:10px;">24H TELEMETRY // NETFLOW</div><strong class="mono" style="font-size:13px; color:var(--cyber-cyan)">${(mb.total_24h_events || 0).toLocaleString()} • ${(mb.netflow_24h_count || 0).toLocaleString()} NF</strong></div></div>
+            <div class="row-item"><div><div class="muted mono" style="font-size:10px;">CENTRAL DNS (24H)</div><strong class="mono" style="font-size:13px; color:var(--cyber-teal)">${(mb.dns_24h_count || 0).toLocaleString()} Q • ${mb.dns_blocked_24h || 0} BLK</strong></div></div>
+            <div class="row-item"><div><div class="muted mono" style="font-size:10px;">SOAR BLOCKS // BEACONS // HEALS</div><strong class="mono" style="font-size:13px; color:var(--cyber-cyan)">${mb.autonomous_blocks_count || 0} BLK • ${mb.beacon_high_crit_count || 0} BCN • ${mb.auto_heal_count || 0} HEAL</strong></div></div>
           </div>
           <div class="row-item" style="margin-bottom:10px;">
             <div>
               <div class="mono muted" style="font-size:10px;">07:00 AM NEURAL BRIEFING (PRE-COMPILED ON .209)</div>
               <div style="margin-top:3px;">${mb.ai_executive_summary || 'All subsystems operating within golden baseline.'}</div>
             </div>
-            <button class="btn-primary" onclick="callJarvisTool('compile_jarvis_morning_brief', {}).then(() => refreshWorkspaceState(false))">RE-COMPILE</button>
+            <div style="display:flex; flex-direction:column; gap:4px; flex-shrink:0;">
+              <button class="btn-primary" onclick="callJarvisTool('compile_jarvis_morning_brief', {}).then(() => refreshWorkspaceState(false))">RE-COMPILE</button>
+              ${kb.beacon_netflow ? `<button onclick="openExternalLink('${kb.beacon_netflow.replace(/'/g, "\\'")}')">↗ BEACON / NETFLOW</button>` : ''}
+              ${kb.central_dns ? `<button onclick="openExternalLink('${kb.central_dns.replace(/'/g, "\\'")}')">↗ CENTRAL DNS</button>` : ''}
+            </div>
           </div>
           <div class="muted mono" style="margin-bottom:4px; font-size:10px; letter-spacing:0.06em;">PENDING HUMAN SOAR APPROVALS:</div>
           ${pendingRows}
-          <div class="muted mono" style="margin:8px 0 4px; font-size:10px; letter-spacing:0.06em;">ACTIVE PERIMETER CONTAINMENT LEDGER:</div>
-          ${execRows}
+          <div style="display:flex; justify-content:space-between; align-items:center; margin:8px 0 4px;">
+            <span class="muted mono" style="font-size:10px; letter-spacing:0.06em;">ACTIVE PERIMETER CONTAINMENT LEDGER:</span>
+            ${udrPill}
+          </div>
+          ${execRows || '<div class="row-item muted mono">NO ACTIVE PERIMETER BLOCKS IN LEDGER.</div>'}
         `;
       } else if (activeMode === 'incident') {
         titleEl.textContent = 'TACTICAL INCIDENT & THREAT HUNT WORKBENCH';
         repEl.textContent = 'UNBUNDLES: EDR TRIAGE + THREAT INTEL';
-        const attackers = (s.incident && s.incident.top_attackers) || [];
-        const detAlerts = (s.incident && s.incident.detection_alerts) || [];
-        const beaconLeads = (s.incident && s.incident.beacon_leads) || [];
+        const inc = s.incident || {};
+        const kb = s.kibana_urls || {};
+        const attackers = inc.top_attackers || [];
+        const detAlerts = inc.detection_alerts || [];
+        const beaconLeads = inc.beacon_leads || [];
+        const dnsBlocks = inc.dns_blocks || [];
+        const activeCtiIocs = inc.active_cti_iocs || 0;
 
         const beaconRows = beaconLeads.length ? beaconLeads.map(b => {
           const isHigh = ['CRITICAL', 'HIGH'].includes(String(b.severity || '').toUpperCase());
@@ -588,6 +604,19 @@
             </div>
           </div>`;
         }).join('') : `<div class="row-item muted mono">ZERO ACTIVE C2 BEACONING OR EXFILTRATION ANOMALIES IN 24H ROLLING WINDOW.</div>`;
+
+        const dnsBlockRows = dnsBlocks.length ? dnsBlocks.slice(0, 4).map(d => `
+          <div class="row-item" style="border-left:2px solid var(--cyber-amber);">
+            <div>
+              <strong class="mono" style="color:var(--cyber-amber)">⊘ ${d.domain}</strong>
+              <span class="pill pill-warning mono">${d.qtype || 'A'}</span>
+              <div class="muted mono" style="font-size:10.5px; margin-top:2px;">
+                CLIENT: <strong>${d.source_ip}</strong> • RULE: ${(d.rule_name || d.reason || 'Blocklist').slice(0, 65)}
+              </div>
+            </div>
+            <button onclick="handoffToChat('Investigate AdGuard blocked domain ${d.domain} queried by ${d.source_ip}', ${JSON.stringify(d).replace(/"/g, '&quot;')})">AI UPLINK</button>
+          </div>
+        `).join('') : `<div class="row-item muted mono">ZERO ADGUARD BLOCKLIST HITS IN LAST 24H (CT 102 CENTRAL DNS ACTIVE).</div>`;
 
         const alertRows = detAlerts.map(al => {
           const metaLine = al.command_line
@@ -636,12 +665,21 @@
           ${alertRows ? `<div class="muted mono" style="margin-bottom:4px; font-size:10px; color:var(--cyber-magenta)">ACTIVE KIBANA &amp; ENDPOINT DETECTION SIGNALS (${detAlerts.length}):</div>${alertRows}` : ''}
           <div style="display:flex; justify-content:space-between; align-items:center; margin:8px 0 4px;">
             <span class="muted mono" style="font-size:10px; color:var(--cyber-cyan)">C2 BEACONING, JITTER (FFT) &amp; EXFILTRATION WATCH (${beaconLeads.length}):</span>
-            <button class="btn-primary" onclick="callJarvisTool('hunt_beacons', {hours_back: 24, generate_ai_triage: true}).then(() => refreshWorkspaceState(false))">📡 RUN BEACON HUNT</button>
+            <div style="display:flex; gap:4px;">
+              <button class="btn-primary" onclick="callJarvisTool('hunt_beacons', {hours_back: 24, generate_ai_triage: true}).then(() => refreshWorkspaceState(false))">📡 RUN BEACON HUNT</button>
+              <button class="btn-primary" onclick="callJarvisTool('hunt_dns_tunneling', {hours_back: 24}).then(res => handoffToChat('Summarize our live Central DNS + Sysmon EID 22 tunneling hunt results.', res))">🔍 HUNT DNS TUNNELING</button>
+            </div>
           </div>
           ${beaconRows}
+          <div style="display:flex; justify-content:space-between; align-items:center; margin:10px 0 4px;">
+            <span class="muted mono" style="font-size:10px; color:var(--cyber-amber)">CENTRAL DNS BLOCK WATCH (ADGUARD CT 102 — ${dnsBlocks.length} BLOCKED 24H):</span>
+            ${kb.central_dns ? `<button onclick="openExternalLink('${kb.central_dns.replace(/'/g, "\\'")}')">↗ DNS DISCOVER</button>` : ''}
+          </div>
+          ${dnsBlockRows}
           <div style="display:flex; justify-content:space-between; align-items:center; margin:10px 0 6px;">
-            <span class="muted mono" style="font-size:10px;">EXTERNAL VECTORS CORRELATED ACROSS UNIFI (.1) &amp; CTI FEEDS:</span>
+            <span class="muted mono" style="font-size:10px;">EXTERNAL VECTORS &amp; CTI FEEDS (<strong style="color:var(--cyber-cyan)">${activeCtiIocs.toLocaleString()} ACTIVE IOCS</strong>):</span>
             <div style="display:flex; gap:4px;">
+              <button onclick="callJarvisTool('ingest_threat_intel_feeds', {}).then(() => refreshWorkspaceState(false))">↻ SYNC CTI</button>
               <button class="btn-danger" onclick="callJarvisTool('run_purple_team_drill', {technique_id: 'T1003.001'}).then(() => { activeMode='incident'; refreshWorkspaceState(false); })">🎯 ATOMIC DRILL (T1003)</button>
               <button class="btn-primary" onclick="callJarvisTool('soar_run_autonomous_sweep', {top_n: 5}).then(() => refreshWorkspaceState(false))">⚡ EXEC PERIMETER SWEEP</button>
             </div>
@@ -649,10 +687,23 @@
           ${rows}
         `;
       } else if (activeMode === 'engineering') {
-        titleEl.textContent = 'DETECTION ENGINEERING STUDIO // EQL & SIGMA';
-        repEl.textContent = 'UNBUNDLES: DETECTION IDE + BACKTESTER';
+        titleEl.textContent = 'DETECTION ENGINEERING STUDIO // EQL & PURPLE-TEAM COVERAGE';
+        repEl.textContent = 'UNBUNDLES: DETECTION IDE + ATTACK SURFACE VALIDATOR';
         const eng = s.engineering || {};
         const rules = eng.candidate_rules || [];
+        const sc = eng.purple_team_scorecard || {};
+        const blindSpots = sc.blind_spots || [];
+
+        const blindSpotRows = blindSpots.map(bs => `
+          <div class="row-item" style="border-left:2px solid var(--cyber-amber);">
+            <div>
+              <strong style="color:var(--cyber-amber)">⚠ ${bs.rule_name}</strong>
+              <div class="muted mono" style="font-size:10.5px;">${bs.file_name} — ${bs.reason}</div>
+            </div>
+            <span class="pill pill-warning mono">BLIND SPOT</span>
+          </div>
+        `).join('');
+
         const rows = rules.map(r => `
           <div class="row-item">
             <div>
@@ -667,22 +718,38 @@
           </div>
         `).join('');
 
+        const ptSummaryText = sc.status === 'verified'
+          ? `${sc.logic_valid_count}/${sc.total_rules} LOGIC VALID (${sc.logic_valid_pct}%) • ${sc.pass_count}/${sc.total_rules} E2E PASS (${sc.pass_rate_pct}%) • ${sc.blind_spot_count} BLIND SPOTS • ${sc.fail_count} FAIL`
+          : 'NO PURPLE-TEAM SCORECARD RECORDED YET';
+
         bodyEl.innerHTML = `
           <div class="grid-3">
-            <div class="row-item"><div><div class="muted mono" style="font-size:10px;">CANDIDATE POOL</div><strong class="mono" style="color:var(--cyber-cyan)">${eng.candidates_count || 0} RULES</strong></div></div>
-            <div class="row-item"><div><div class="muted mono" style="font-size:10px;">TUNED &amp; STAGED</div><strong class="mono" style="color:var(--cyber-teal)">${eng.tuned_count || 0} READY</strong></div></div>
+            <div class="row-item"><div><div class="muted mono" style="font-size:10px;">DEPLOYED // TUNED // POOL</div><strong class="mono" style="color:var(--cyber-cyan)">${eng.deployed_count || 0} LIVE • ${eng.tuned_count || 0} TUNED • ${eng.candidates_count || 0} POOL</strong></div></div>
+            <div class="row-item"><div><div class="muted mono" style="font-size:10px;">PURPLE-TEAM COVERAGE</div><strong class="mono" style="color:var(--cyber-teal)">${sc.status === 'verified' ? `${sc.pass_count}/${sc.total_rules} PASS (${sc.pass_rate_pct}%)` : 'PENDING'}</strong></div></div>
             <div class="row-item" style="display:flex; gap:4px;">
+              <button class="btn-primary" style="flex:1" onclick="callJarvisTool('validate_detection_coverage', {live_replay: false}).then(res => handoffToChat('Review our 26-rule Purple-Team Detection Coverage Scorecard and recommend how to close blind spots.', res))">🛡️ SCORECARD</button>
               <button class="btn-primary" style="flex:1" onclick="callJarvisTool('analyze_candidate_rules', {limit: 10})">7D DRY-RUN</button>
-              <button class="btn-danger" style="flex:1" onclick="callJarvisTool('run_purple_team_drill', {technique_id: 'T1003.001'}).then(() => { activeMode='incident'; refreshWorkspaceState(false); })">🎯 ATOMIC DRILL</button>
+              <button class="btn-danger" style="flex:1" onclick="callJarvisTool('run_purple_team_drill', {technique_id: 'T1003.001'}).then(() => { activeMode='incident'; refreshWorkspaceState(false); })">🎯 DRILL</button>
             </div>
           </div>
+          <div class="row-item" style="border-left:2px solid var(--cyber-teal); margin-bottom:8px;">
+            <div>
+              <div class="mono muted" style="font-size:10px;">MITRE ATT&amp;CK PURPLE-TEAM VERIFICATION ${sc.run_id ? `(RUN ${sc.run_id})` : ''}</div>
+              <div class="mono" style="font-size:11px; color:var(--cyber-cyan); margin-top:2px;">${ptSummaryText}</div>
+            </div>
+            <span class="pill pill-cyan mono">${sc.fail_count === 0 && sc.fp_risk_count === 0 && sc.status === 'verified' ? '0 FAIL / 0 FP' : 'REVIEW'}</span>
+          </div>
+          ${blindSpotRows ? `<div class="muted mono" style="margin-bottom:4px; font-size:10px; color:var(--cyber-amber)">ACTIONABLE TELEMETRY BLIND SPOTS (${blindSpots.length}):</div>${blindSpotRows}` : ''}
+          <div class="muted mono" style="margin:8px 0 4px; font-size:10px;">CANDIDATE &amp; STAGED DETECTION RULES:</div>
           ${rows}
         `;
       } else if (activeMode === 'posture') {
-        titleEl.textContent = 'HULL POSTURE // ASSET INVENTORY × CISA KEV MATRIX';
-        repEl.textContent = 'UNBUNDLES: TENABLE / QUALYS + CMDB';
-        const assets = (s.posture && s.posture.assets) || [];
-        const vulns = (s.posture && s.posture.vulnerabilities) || [];
+        titleEl.textContent = 'HULL POSTURE // ASSET INVENTORY × CISA KEV × IDENTITY';
+        repEl.textContent = 'UNBUNDLES: TENABLE / QUALYS + CMDB + OSINT';
+        const posture = s.posture || {};
+        const assets = posture.assets || [];
+        const vulns = posture.vulnerabilities || [];
+        const idExposures = posture.identity_exposures || [];
 
         const assetRows = assets.map(a => `
           <div class="row-item">
@@ -708,14 +775,35 @@
           </div>
         `).join('');
 
+        const idRows = idExposures.slice(0, 4).map(ix => {
+          const isWarn = ['CRITICAL', 'HIGH', 'MEDIUM'].includes(String(ix.severity || '').toUpperCase());
+          return `
+          <div class="row-item" style="border-left:2px solid ${isWarn ? 'var(--cyber-amber)' : 'var(--cyber-teal)'};">
+            <div>
+              <strong class="mono" style="color:${isWarn ? 'var(--cyber-amber)' : 'var(--cyber-teal)'}">${ix.source}</strong>
+              <span class="mono muted"> // ${ix.indicator}</span>
+              <div class="muted" style="font-size:11px;">${ix.summary}</div>
+            </div>
+            <span class="pill ${isWarn ? 'pill-warning' : 'pill-cyan'} mono">${ix.severity}</span>
+          </div>`;
+        }).join('');
+
         bodyEl.innerHTML = `
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-            <span class="muted mono" style="font-size:10px;">MONITORED FLEET NODES (.1, .10, .100, .209):</span>
-            <button class="btn-primary" onclick="callJarvisTool('scan_asset_vulnerabilities', {query_nvd: true}).then(() => refreshWorkspaceState(false))">↻ SCAN CISA KEV &amp; NVD</button>
+            <span class="muted mono" style="font-size:10px;">MONITORED FLEET NODES (.1, .10, .100, .201, .202, .209):</span>
+            <div style="display:flex; gap:4px;">
+              <button onclick="callJarvisTool('sync_asset_inventory', {}).then(() => refreshWorkspaceState(false))">↻ SYNC ASSETS</button>
+              <button class="btn-primary" onclick="callJarvisTool('scan_asset_vulnerabilities', {query_nvd: true}).then(() => refreshWorkspaceState(false))">↻ SCAN CISA KEV &amp; NVD</button>
+            </div>
           </div>
           ${assetRows}
           <div class="muted mono" style="margin:8px 0 4px; font-size:10px;">PRIORITIZED KEV &amp; CVE EXPOSURES:</div>
           ${vulnRows || '<div class="row-item muted mono">0 UNREVIEWED CISA KEV EXPOSURES ACROSS FLEET.</div>'}
+          <div style="display:flex; justify-content:space-between; align-items:center; margin:10px 0 4px;">
+            <span class="muted mono" style="font-size:10px;">PERSONAL IDENTITY &amp; WAN STEALTH EXPOSURE (SHODAN / HUDSONROCK / XPOSEDORNOT):</span>
+            <button onclick="callJarvisTool('check_identity_exposure', {}).then(() => refreshWorkspaceState(false))">↻ CHECK IDENTITY</button>
+          </div>
+          ${idRows || '<div class="row-item muted mono">ZERO ACTIVE IDENTITY OR WAN EXPOSURE ALERTS RECORDED.</div>'}
         `;
       } else if (activeMode === 'health') {
         titleEl.textContent = 'THE RAINDROP POND // SUBSPACE TELEMETRY & NEURAL BASELINE';
@@ -920,10 +1008,10 @@
           raindrop_score_pct: 100
         },
         morning_brief: {},
-        soar: { pending_approvals: [], executed_actions: [] },
-        incident: { top_attackers: [] },
-        engineering: { candidates_count: 458, tuned_count: 25, candidate_rules: [] },
-        posture: { assets: [], vulnerabilities: [] },
+        soar: { unifi_api_live: true, unifi_blocklist_group: 'Jarvis_SOAR_Blocklist', pending_approvals: [], executed_actions: [] },
+        incident: { top_attackers: [], detection_alerts: [], beacon_leads: [], dns_blocks: [], active_cti_iocs: 0 },
+        engineering: { candidates_count: 458, tuned_count: 26, deployed_count: 26, candidate_rules: [], purple_team_scorecard: { status: 'not_run' } },
+        posture: { assets: [], vulnerabilities: [], identity_exposures: [] },
         raindrop: {
           overall_score_pct: 100,
           auto_heal_executed_count: 0,
